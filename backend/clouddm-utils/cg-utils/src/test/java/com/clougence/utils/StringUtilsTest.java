@@ -129,8 +129,9 @@ public class StringUtilsTest {
 
     @Test
     public void hostAndPortRejectsMalformedEndpoints() {
-        for (String address : List
-            .of("", "[::1", "[::1]extra", "[localhost]:5432", "[::1]:", "[::1]:abc", "[::1]:0", "[::1]:65536", "host:-1", ":5432", "2001:db8::xyz", "[::1]:5432:extra")) {
+        for (String address : List.of("", "[::1", "[::1]extra", "[localhost]:5432", "[::1]:", "[::1]:abc", "[::1]:0", "[::1]:65536", "host:-1", ":5432", "2001:db8::xyz",
+                "[::1]:5432:extra", "127.0.0.1?autoDeserialize=true", "127.0.0.1?autoDeserialize=true:3306", "127.0.0.1&a=1", "127.0.0.1#frag", "127.0.0.1;prop=1",
+                "127.0.0.1/db", "127.0.0.1\\inst", "user@127.0.0.1", "127.0.0.1,127.0.0.2", "127.0.0.1(SID=orcl)", "127.0.0.1 extra", "127.0.0.1\nfoo")) {
             assertThrows(IllegalArgumentException.class, () -> HostAndPort.parse(address), address);
         }
     }

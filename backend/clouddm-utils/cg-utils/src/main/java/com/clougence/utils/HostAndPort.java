@@ -77,7 +77,7 @@ public final class HostAndPort {
             }
         }
 
-        if (StringUtils.isBlank(host) || host.indexOf('[') >= 0 || host.indexOf(']') >= 0) {
+        if (StringUtils.isBlank(host) || hasInvalidHostChar(host)) {
             throw new IllegalArgumentException("invalid host");
         }
 
@@ -97,6 +97,17 @@ public final class HostAndPort {
             }
         }
         return new HostAndPort(host, port);
+    }
+
+    private static boolean hasInvalidHostChar(String host) {
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (c == '?' || c == '&' || c == '#' || c == ';' || c == '/' || c == '\\' || c == '@' || c == ',' || c == '(' || c == ')' || c == '[' || c == ']'
+                || Character.isWhitespace(c) || Character.isISOControl(c)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public String formatHost() {

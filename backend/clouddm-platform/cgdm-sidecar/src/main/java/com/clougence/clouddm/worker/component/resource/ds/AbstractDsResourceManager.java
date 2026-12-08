@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import com.clougence.clouddm.api.sidecar.session.drivers.DriverRef;
 import com.clougence.clouddm.api.sidecar.session.drivers.DriverUtils;
 import com.clougence.clouddm.base.metadata.ds.DataSourceConfig;
+import com.clougence.clouddm.base.metadata.ds.DataSourceType;
 import com.clougence.clouddm.platform.plugin.DsPluginInfo;
 import com.clougence.clouddm.platform.plugin.PluginManager;
 import com.clougence.clouddm.platform.plugin.info.LeasedDsFactory;
@@ -85,6 +86,7 @@ public abstract class AbstractDsResourceManager implements DsResourceManager {
 
         try (LeasedDsFactory<?> dsFactory = pluginInfo.createDriver(driverRef.getDriverFamily(), driverRef.getDriverVersion())) {
             Properties properties = dsConfig.asDriverProperties();
+            validateConnectionProperties(dsConfig.getDataSourceType(), properties);
             properties.setProperty(DsConfigKeys.CLIENT_NAME.getConfigKey(), "CloudDM Client");
             DsObject<T> apply = (DsObject<T>) dsFactory.create(properties);
             apply.addCloseListener(() -> doClose(dsId, counter));
@@ -92,6 +94,45 @@ public abstract class AbstractDsResourceManager implements DsResourceManager {
         } catch (Exception e) {
             this.doClose(dsId, counter);
             throw e;
+        }
+    }
+
+    private void validateConnectionProperties(DataSourceType dsType, Properties properties) {
+        if (properties == null) {
+            return;
+        }
+
+        String defaultDatabase = properties.getProperty(DsConfigKeys.DEFAULT_DATABASE.getConfigKey());
+        if (dsType == DataSourceType.Db2 || dsType == DataSourceType.Db2Fori) {
+            validateJdbcSegment(defaultDatabase, "?&#;:");
+        } else {
+            validateJdbcSegment(defaultDatabase, "?&#;");
+        }
+        // Other datasources interpolate target db/instance/service into JDBC URLs via these keys instead of DEFAULT_DATABASE.
+        validateJdbcSegment(properties.getProperty(DsConfigKeys.DEFAULT_SCHEMA.getConfigKey()), "?&#;");
+        validateJdbcSegment(properties.getProperty(DsConfigKeys.MSSQL_INSTANCE_NAME.getConfigKey()), "?&#;");
+        validateJdbcSegment(properties.getProperty(DsConfigKeys.ORA_SID.getConfigKey()), "?&#;()");
+        validateJdbcSegment(properties.getProperty(DsConfigKeys.ORA_SERVICE_NAME.getConfigKey()), "?&#;()");
+        validateJdbcSegment(properties.getProperty(DsConfigKeys.ORA_PDB.getConfigKey()), "?&#;()");
+        validateJdbcSegment(properties.getProperty(DsConfigKeys.ORA_TNS_NAME.getConfigKey()), "?&#;()");
+
+        if (dsType == DataSourceType.MaxCompute || dsType == DataSourceType.Valkey) {
+            validateJdbcSegment(properties.getProperty(DsConfigKeys.HOST.getConfigKey()), "?&#;");
+        } else if (dsType == DataSourceType.Redis) {
+            // Redis cluster endpoints separate multiple hosts with ';'.
+            validateJdbcSegment(properties.getProperty(DsConfigKeys.HOST.getConfigKey()), "?&#");
+        }
+    }
+
+    private void validateJdbcSegment(String value, String forbiddenChars) {
+        if (value == null || value.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (forbiddenChars.indexOf(c) >= 0 || Character.isWhitespace(c) || Character.isISOControl(c)) {
+                throw new IllegalArgumentException("Invalid connection parameter.");
+            }
         }
     }
 
