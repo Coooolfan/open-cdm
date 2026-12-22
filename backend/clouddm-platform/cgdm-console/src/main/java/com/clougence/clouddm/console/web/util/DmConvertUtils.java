@@ -15,6 +15,7 @@
  */
 package com.clougence.clouddm.console.web.util;
 
+import static com.clougence.schema.umi.special.rdb.RdbAttributeNames.INDEX_CONTAINS_EXPRESSION;
 import static com.clougence.schema.umi.special.rdb.RdbAttributeNames.OBJ_UI_TIPS;
 
 import java.net.URI;
@@ -83,8 +84,8 @@ import com.clougence.clouddm.console.web.service.cicd.domain.DmScmDef;
 import com.clougence.clouddm.console.web.service.cluster.WorkerDetector;
 import com.clougence.clouddm.console.web.service.editor.model.DataResultPageVO;
 import com.clougence.clouddm.console.web.service.security.mode.DmSecRuleMO;
-import com.clougence.clouddm.platform.dal.access.ObjectCacheDao;
-import com.clougence.clouddm.platform.dal.access.entry.UserCacheEntry;
+import com.clougence.clouddm.platform.dal.access.ObjectQueryDao;
+import com.clougence.clouddm.platform.dal.access.entry.UserEntry;
 import com.clougence.clouddm.platform.dal.model.auth.RsAuthPersonObj;
 import com.clougence.clouddm.platform.dal.model.cicd.ChangeFlowType;
 import com.clougence.clouddm.platform.dal.model.cicd.DmChangeDO;
@@ -184,7 +185,7 @@ public class DmConvertUtils {
     public static SqlAuditVO convertToSqlAuditVO(DmExecSqlAuditDO auditDO) {
         SqlAuditVO vo = new SqlAuditVO();
         vo.setId(auditDO.getId());
-        if (auditDO.getEndTime() != null) {
+        if (auditDO.getOperateTime() != null && auditDO.getEndTime() != null) {
             long cost = auditDO.getEndTime().getTime() - auditDO.getOperateTime().getTime();
             vo.setCost(cost == 0 ? 1 : cost);
         }
@@ -210,8 +211,10 @@ public class DmConvertUtils {
         }
         vo.setRequests(new ArrayList<>(requests.values()));
         vo.setAffectLine(auditDO.getAffectLine());
+        vo.setQueryCount(auditDO.getQueryCount());
         vo.setStatus(auditDO.getStatus());
         vo.setDsId(auditDO.getDsId());
+        vo.setEnvId(auditDO.getEnvId());
         vo.setDsDesc(auditDO.getDsDesc());
         vo.setDsResourceId(auditDO.getDsDesc());
         vo.setMessage(auditDO.getMessage());
@@ -392,21 +395,44 @@ public class DmConvertUtils {
         return (list == null || list.isEmpty()) ? Collections.emptyList() : list;
     }
 
-    public static BrowseTableMO convertToBrowseTableMO(RdbTable rdbTable) {
+    public static BrowseTableMO convertToBrowseTableMO(RdbTable rdbTable, Set<String> allowedColumns) {
+        List<RdbColumn> columns = List.of();
+        if (rdbTable.getColumns() != null) {
+            columns = rdbTable.getColumns()
+                .values()
+                .stream()
+                .filter(column -> allowedColumns == null || allowedColumns.contains(column.getName()))
+                .sorted(Comparator.comparing(RdbColumn::getIndex, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+        }
         RdbPrimaryKey primaryKey = rdbTable.getPrimaryKey();
-        List<String> keyCols = (primaryKey == null) ? Collections.emptyList() : primaryKey.getColumnList();
-
         List<RdbUniqueKey> uniqueKeys = notNullList(rdbTable.getUniqueKeys());
+        List<RdbIndex> indices = notNullList(rdbTable.getIndices());
+        List<RdbForeignKey> foreignKeys = notNullList(rdbTable.getForeignKeys());
+        if (allowedColumns != null) {
+            Set<String> visible = columns.stream().map(RdbColumn::getName).collect(Collectors.toSet());
+            if (primaryKey != null && !visibleIndexColumns(visible, primaryKey.getColumnList())) {
+                primaryKey = null;
+            }
+            uniqueKeys = uniqueKeys.stream()
+                .filter(key -> visibleIndexColumns(visible, key.getColumnList()) && !Boolean.parseBoolean(key.getAttribute(INDEX_CONTAINS_EXPRESSION)))
+                .toList();
+            indices = indices.stream()
+                .filter(index -> visibleIndexColumns(visible, index.getColumnList()) && !Boolean.parseBoolean(index.getAttribute(INDEX_CONTAINS_EXPRESSION)))
+                .toList();
+            // Constraint expressions and foreign keys can reference columns outside this visible set.
+            foreignKeys = List.of();
+        }
+
+        List<String> keyCols = (primaryKey == null) ? Collections.emptyList() : primaryKey.getColumnList();
         List<String> ukCols = uniqueKeys.stream().flatMap((Function<RdbUniqueKey, Stream<String>>) idx -> {
             return idx.getColumnList().stream();
         }).collect(Collectors.toList());
 
-        List<RdbIndex> indices = notNullList(rdbTable.getIndices());
         List<String> idxCols = indices.stream().flatMap((Function<RdbIndex, Stream<String>>) idx -> {
             return idx.getColumnList().stream();
         }).collect(Collectors.toList());
 
-        List<RdbForeignKey> foreignKeys = notNullList(rdbTable.getForeignKeys());
         List<String> fkCols = foreignKeys.stream().flatMap((Function<RdbForeignKey, Stream<String>>) idx -> {
             return idx.getColumnList().stream();
         }).collect(Collectors.toList());
@@ -417,13 +443,14 @@ public class DmConvertUtils {
         mo.setType(rdbTable.getTableType());
         mo.setTips(rdbTable.getComment());
 
-        if (CollectionUtils.isEmpty(rdbTable.getColumns())) {
-            mo.setColumns(Collections.emptyList());
-        } else {
-            mo.setColumns(rdbTable.getColumns().values().stream().sorted(Comparator.comparingInt(RdbColumn::getIndex)).map(col -> {
-                return DmConvertUtils.convertToBrowseColumnMOTipsType(col, keyCols, idxCols, ukCols, fkCols);
-            }).collect(Collectors.toList()));
-        }
+        mo.setColumns(columns.stream().map(col -> {
+            BrowseColumnMO column = DmConvertUtils.convertToBrowseColumnMOTipsType(col, keyCols, idxCols, ukCols, fkCols);
+            if (allowedColumns != null) {
+                column.setDbKey(keyCols.contains(col.getName()));
+                column.setDbUnique(ukCols.contains(col.getName()));
+            }
+            return column;
+        }).toList());
 
         if (primaryKey != null) {
             mo.setKeys(Collections.singletonList(DmConvertUtils.convertToBrowseKeyMO(primaryKey)));
@@ -444,14 +471,20 @@ public class DmConvertUtils {
         mo.setPartitions(Collections.emptyList());
 
         List<BrowseConstraintMO> constraints = new ArrayList<>();
-        constraints.addAll(notNullList(rdbTable.getCheckConstraints()).stream().map(DmConvertUtils::convertToBrowseConstraintMO).filter(Objects::nonNull).toList());
-        constraints.addAll(notNullList(rdbTable.getUniqueConstraints()).stream().map(DmConvertUtils::convertToBrowseConstraintMO).filter(Objects::nonNull).toList());
+        if (allowedColumns == null) {
+            constraints.addAll(notNullList(rdbTable.getCheckConstraints()).stream().map(DmConvertUtils::convertToBrowseConstraintMO).filter(Objects::nonNull).toList());
+            constraints.addAll(notNullList(rdbTable.getUniqueConstraints()).stream().map(DmConvertUtils::convertToBrowseConstraintMO).filter(Objects::nonNull).toList());
+        }
         mo.setConstraints(constraints);
 
         List<BrowseForeignKeyMO> fks = new ArrayList<>(foreignKeys.stream().map(fk -> convertToBrowseForeignMO(fk, rdbTable.getName())).toList());
         mo.setForeignKeys(fks);
 
         return mo;
+    }
+
+    private static boolean visibleIndexColumns(Set<String> visible, List<String> columns) {
+        return columns != null && !columns.isEmpty() && visible.containsAll(columns);
     }
 
     public static BrowseColumnMO convertToBrowseColumnMOTipsType(RdbColumn rdbColumn, List<String> keyCols, List<String> idxCols, List<String> ukCols, List<String> fkCols) {
@@ -462,6 +495,7 @@ public class DmConvertUtils {
         mo.setName(colName);
         mo.setDbType(sqlType == null ? "" : sqlType.getCodeKey());
         mo.setDataType(BrowseColumnType.DEFAULT);
+        mo.setNullable(!rdbColumn.hasConstraint(GeneralConstraintType.NonNull));
 
         mo.setDbKey(keyCols.contains(colName) || rdbColumn.hasConstraint(GeneralConstraintType.Primary));
         mo.setDbUnique(ukCols.contains(colName) || rdbColumn.hasConstraint(GeneralConstraintType.Unique));
@@ -594,6 +628,7 @@ public class DmConvertUtils {
             mo.setTips("(" + StringUtils.join(uniqueKey.getColumnList().toArray(), ",") + ") UNIQUE");
         }
         mo.setUnique(true);
+        mo.setExpression(Boolean.parseBoolean(uniqueKey.getAttribute(INDEX_CONTAINS_EXPRESSION)));
 
         mo.setColumns(uniqueKey.getColumnList().stream().map(DmConvertUtils::convertToBrowseTermMO).collect(Collectors.toList()));
         return mo;
@@ -602,6 +637,7 @@ public class DmConvertUtils {
     public static BrowseIndexMO convertToBrowseIndexMO(RdbIndex rdbIndex) {
         BrowseIndexMO mo = new BrowseIndexMO();
         mo.setName(rdbIndex.getName());
+        mo.setExpression(Boolean.parseBoolean(rdbIndex.getAttribute(INDEX_CONTAINS_EXPRESSION)));
 
         if (rdbIndex.getType() == RdbIndexType.Unique) {
             mo.setType(BrowseIndexType.Unique.name());
@@ -1806,7 +1842,7 @@ public class DmConvertUtils {
         return scmVO;
     }
 
-    public static ChangeFlowVO convertToChangeFlowVO(DmChangeFlowDO flowDO, ObjectCacheDao ownerCacheService) {
+    public static ChangeFlowVO convertToChangeFlowVO(DmChangeFlowDO flowDO, ObjectQueryDao objectQueryDao) {
         ChangeFlowVO flowVO = new ChangeFlowVO();
         flowVO.setFlowId(flowDO.getId());
         flowVO.setFlowUid(flowDO.getFlowUid());
@@ -1825,7 +1861,7 @@ public class DmConvertUtils {
         flowVO.setCreateTime(WellKnowFormat.WKF_DATE10.format(flowDO.getGmtCreate()));
 
         String flowManagerUid = flowDO.getFlowManagerUid();
-        UserCacheEntry flowManager = ownerCacheService.queryByUid(flowManagerUid);
+        UserEntry flowManager = objectQueryDao.queryByUid(flowManagerUid);
         if (flowManager != null) {
             flowVO.setFlowManagerName(flowManager.getUserName());
         } else {
@@ -2016,7 +2052,7 @@ public class DmConvertUtils {
     }
 
     public static ChangeVO convertToChangeVO(DmChangeFlowDO flowDO, DmChangeDO obj, Map<Long, DmChangeFlowDO> devopsMap, Map<Long, DmDsDO> dsMap, Map<Long, DmGitOpsScmDO> scmMap,
-                                             ObjectCacheDao objectCacheDao) {
+                                             ObjectQueryDao objectQueryDao) {
         DmChangeFlowDO gitOpsFlowDO = devopsMap.get(obj.getRefFlowId());
         DmDsDO dsDO = dsMap.get(gitOpsFlowDO.getDsId());
         DmGitOpsScmDO scmDO = scmMap.get(gitOpsFlowDO.getRefScmId());
@@ -2027,7 +2063,7 @@ public class DmConvertUtils {
         vo.setParentChangeId(obj.getRefParentChangeId());
         vo.setFlowType(gitOpsFlowDO.getFlowType() == null ? ChangeFlowType.SCM : gitOpsFlowDO.getFlowType());
         vo.setFlowId(obj.getRefFlowId());
-        UserCacheEntry flowManager = objectCacheDao.queryByUid(gitOpsFlowDO.getFlowManagerUid());
+        UserEntry flowManager = objectQueryDao.queryByUid(gitOpsFlowDO.getFlowManagerUid());
         if (flowManager == null) {
             vo.setFlowManagerName("UID:" + gitOpsFlowDO.getFlowManagerUid());
         } else {

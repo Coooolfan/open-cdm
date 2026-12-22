@@ -34,6 +34,9 @@
                 <Option value="dsId" :label="$t('shu-ju-yuan')">
                   <span>{{ $t('shu-ju-yuan') }}</span>
                 </Option>
+                <Option value="envId" :label="$t('huan-jing')">
+                  <span>{{ $t('huan-jing') }}</span>
+                </Option>
                 <Option value="requester" :label="$t('sql-lai-yuan')">
                   <span>{{ $t('sql-lai-yuan') }}</span>
                 </Option>
@@ -52,6 +55,11 @@
                 <Option v-for="ds in dsList" :key="ds.objId" :value="ds.objId" :label="ds.objAttr.dsInstance">
                   <CustomIcon :type="ds.objAttr.dsType" />
                   {{ ds.objAttr.dsInstance }}
+                </Option>
+              </Select>
+              <Select v-if="searchType === 'envId'" v-model="searchData.envId" style="width: 200px" clearable>
+                <Option v-for="env in envList" :key="env.id" :value="env.id" :label="env.envName">
+                  {{ env.envName }}
                 </Option>
               </Select>
               <Select v-if="searchType === 'requester'" v-model="searchData.requester" style="width: 200px" clearable>
@@ -109,6 +117,7 @@
                   </span>
                 </Poptip>
               </template>
+              <template #queryCount="{ row }">{{ row.queryCount ?? 0 }}</template>
               <template #execSql="{ row }">
                 <div class="sql-content">
                   <Button v-if="row.execSql" type="text" size="small" @click="showSqlDetail(row)">
@@ -184,6 +193,7 @@ export default {
       page: 1,
       total: 0,
       dsList: [],
+      envList: [],
       operateUserList: [],
       selectedRow: null,
       showSqlModal: false,
@@ -218,6 +228,7 @@ export default {
       timeRange: [dayjs().subtract(1, 'day'), dayjs()],
       searchData: {
         dsId: null,
+        envId: null,
         userUid: null,
         requester: null,
         status: null,
@@ -302,6 +313,16 @@ export default {
           width: 240
         },
         {
+          title: this.$t('huan-jing'),
+          key: 'envId',
+          width: 110,
+          render: (_, params) => {
+            const row = params.row || params;
+            const env = this.envList.find((item) => item.id === row.envId);
+            return h('span', env ? env.envName : this.$t('wu-huan-jing'));
+          }
+        },
+        {
           title: this.$t('sql-lai-yuan'),
           key: 'requester',
           width: 120,
@@ -328,6 +349,12 @@ export default {
           title: this.$t('ying-xiang-hang-shu'),
           key: 'affectLine',
           width: 110
+        },
+        {
+          title: this.$t('cha-xun-hang-shu'),
+          key: 'queryCount',
+          slot: 'queryCount',
+          width: 120
         },
         {
           title: this.$t('cao-zuo-di-zhi'),
@@ -369,6 +396,7 @@ export default {
   },
   mounted() {
     this.getDsList();
+    this.getEnvList();
     this.getOperateUserList();
     this.handleSearch();
   },
@@ -381,6 +409,17 @@ export default {
         }
       } catch (error) {
         appLogger.error('获取数据源列表失败:', error);
+      }
+    },
+
+    async getEnvList() {
+      try {
+        const res = await this.$services.rdpDsEnvList({ data: {} });
+        if (res.success) {
+          this.envList = res.data || [];
+        }
+      } catch (error) {
+        appLogger.error('获取环境列表失败:', error);
       }
     },
 
@@ -487,7 +526,7 @@ export default {
 
       this.$services
         .dmAuditSqlAuditQueryAll({
-          data: this.searchData
+          data: { ...this.searchData, envId: this.searchData.envId || null }
         })
         .then((res) => {
           if (res.code === '1') {
@@ -516,6 +555,7 @@ export default {
       this.page = 1;
       this.searchData = {
         dsId: null,
+        envId: null,
         userUid: null,
         requester: null,
         status: null,

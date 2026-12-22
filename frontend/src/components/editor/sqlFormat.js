@@ -1,5 +1,6 @@
 import { format } from 'sql-formatter';
 import { formatHanaSql } from './hanaSql';
+import { formatMongoMql } from './mongoMql';
 
 const DIALECTS = {
   MySQL: 'mysql',
@@ -19,6 +20,7 @@ const DIALECTS = {
   GoldenDBOracle: 'plsql',
   YashanDBOracle: 'plsql',
   PostgreSQL: 'postgresql',
+  Halo: 'postgresql',
   CockroachDB: 'postgresql',
   Greenplum: 'postgresql',
   Cloudberry: 'postgresql',
@@ -45,6 +47,7 @@ export function canFormatSql(tab) {
 
 export function formatSqlDocument(sql, dsType) {
   if (dsType === 'Hana') return formatHanaSql(sql);
+  if (dsType === 'MongoDB' || dsType === 'DocumentDB') return formatMongoMql(sql);
   const language = DIALECTS[dsType];
   if (!language) return null;
   try {

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.clougence.clouddm.platform.dal.mapper.auth.DmOpenApiAuthMapper">
+    <sql id="exactAccessKey" databaseId="mysql">
+        CAST(u.access_key AS BINARY) = CAST(#{accessKeyId} AS BINARY)
+    </sql>
+
+    <sql id="exactAccessKey" databaseId="postgresql">
+        u.access_key COLLATE "C" = #{accessKeyId}
+    </sql>
+
+    <sql id="currentTimeMs" databaseId="mysql">
+        UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000
+    </sql>
+
+    <sql id="currentTimeMs" databaseId="postgresql">
+        CAST(EXTRACT(EPOCH FROM CLOCK_TIMESTAMP()) * 1000 AS BIGINT)
+    </sql>
+
+    <resultMap id="openApiSubAccount" type="com.clougence.clouddm.platform.dal.model.auth.DmAuthUserDO">
+        <result column="uid" property="uid"/>
+        <result column="parent_id" property="parentId"/>
+        <result column="secret_key" property="secretKey"/>
+    </resultMap>
+
+    <sql id="activeCredential">
+        FROM
+            dm_auth_user u
+            INNER JOIN dm_auth_user p
+                ON p.id = u.parent_id
+        WHERE
+            u.access_key                 = #{accessKeyId}
+            AND
+            <include refid="exactAccessKey"/>
+            AND
+            u.account_type               = 'SUB_ACCOUNT'
+            AND
+            u.disable                    = FALSE
+            AND
+            p.account_type               = 'PRIMARY_ACCOUNT'
+            AND
+            p.disable                    = FALSE
+    </sql>
+
+    <select id="queryActiveCredential" resultMap="openApiSubAccount">
+        SELECT
+            u.uid,
+            u.parent_id,
+            u.secret_key
+        <include refid="activeCredential"/>
+    </select>
+
+    <insert id="reserveNonce">
+        INSERT INTO
+            dm_openapi_nonce (access_key_id, nonce_hash, expire_time_ms)
+        SELECT
+            u.access_key,
+            #{nonceHash},
+            #{expireTimeMs}
+        <include refid="activeCredential"/>
+            AND
+            #{expireTimeMs} <![CDATA[ >= ]]> <include refid="currentTimeMs"/>
+    </insert>
+
+    <delete id="deleteExpiredNonces" databaseId="mysql">
+        DELETE FROM
+            dm_openapi_nonce
+        WHERE
+            expire_time_ms <![CDATA[ < ]]> <include refid="currentTimeMs"/>
+        ORDER BY
+            expire_time_ms
+        LIMIT #{limit}
+    </delete>
+
+    <delete id="deleteExpiredNonces" databaseId="postgresql">
+        DELETE FROM
+            dm_openapi_nonce
+        WHERE
+            (access_key_id, nonce_hash) IN (
+                SELECT
+                    access_key_id, nonce_hash
+                FROM
+                    dm_openapi_nonce
+                WHERE
+                    expire_time_ms <![CDATA[ < ]]> <include refid="currentTimeMs"/>
+                ORDER BY
+                    expire_time_ms
+                LIMIT #{limit}
+                FOR UPDATE SKIP LOCKED
+            )
+    </delete>
+</mapper>

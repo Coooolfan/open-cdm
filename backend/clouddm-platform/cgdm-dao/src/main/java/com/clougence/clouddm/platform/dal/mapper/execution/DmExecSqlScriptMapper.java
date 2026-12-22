@@ -32,7 +32,7 @@ public interface DmExecSqlScriptMapper extends BaseMapper<DmExecSqlScriptDO> {
     DmExecSqlScriptDO detail(@Param("scriptId") long scriptId, @Param("ownerUid") String ownerUid);
 
     int updateByVersion(@Param("scriptId") long scriptId, @Param("ownerUid") String ownerUid, @Param("version") long version, @Param("name") String name,
-                        @Param("dsType") String dsType, @Param("fileUri") String fileUri, @Param("gmtModified") Date gmtModified);
+                        @Param("dsType") String dsType, @Param("sqlContent") String sqlContent, @Param("gmtModified") Date gmtModified);
 
     int markDeleting(@Param("scriptId") long scriptId, @Param("ownerUid") String ownerUid, @Param("version") long version, @Param("gmtModified") Date gmtModified);
 
@@ -40,5 +40,11 @@ public interface DmExecSqlScriptMapper extends BaseMapper<DmExecSqlScriptDO> {
 
     int deleteDeleting(@Param("scriptId") long scriptId);
 
-    List<String> listFileUris();
+    List<DmExecSqlScriptDO> listReadySummaries(@Param("ownerUid") String ownerUid);
+
+    Long queryIdByOwnerAndName(@Param("ownerUid") String ownerUid, @Param("name") String name);
+
+    int transferOwner(@Param("scriptId") long scriptId, @Param("sourceUid") String sourceUid, @Param("sourceName") String sourceName, @Param("targetUid") String targetUid,
+                      @Param("targetName") String targetName);
+
 }

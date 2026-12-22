@@ -43,8 +43,8 @@ import com.clougence.clouddm.console.web.global.i18n.UiMenus18nKey;
 import com.clougence.clouddm.console.web.util.DmConvertUtils;
 import com.clougence.clouddm.platform.dal.access.AuthDal;
 import com.clougence.clouddm.platform.dal.access.DataSourceDal;
-import com.clougence.clouddm.platform.dal.access.ObjectCacheDao;
-import com.clougence.clouddm.platform.dal.access.entry.DsCacheEntry;
+import com.clougence.clouddm.platform.dal.access.ObjectQueryDao;
+import com.clougence.clouddm.platform.dal.access.entry.DsEntry;
 import com.clougence.clouddm.platform.dal.model.LifeCycleState;
 import com.clougence.clouddm.platform.dal.model.datasource.DmDsConfigKv4DmDO;
 import com.clougence.clouddm.platform.dal.model.datasource.DmDsDO;
@@ -81,7 +81,7 @@ public class DmDsConfigServiceImpl implements DmDsConfigService, UnifiedPostCons
     @Resource
     private DataSourceDal                       dsDal;
     @Resource
-    private ObjectCacheDao                      cacheDao;
+    private ObjectQueryDao                      objectQueryDao;
     @Resource
     private ConsoleConfigService                configService;
     @Resource
@@ -308,10 +308,24 @@ public class DmDsConfigServiceImpl implements DmDsConfigService, UnifiedPostCons
             throw new IllegalArgumentException("levels format error.");
         }
 
-        String envId = levels.get(0);
         String dsId = levels.get(1);
+        return this.parseLevels(this.dsDal.dsMapper().selectById(Long.valueOf(dsId)), levels);
+    }
 
-        DmDsDO dsDO = this.dsDal.dsMapper().selectById(Long.valueOf(dsId));
+    @Override
+    public DsLevels parseLevels(long dataSourceId, List<String> namespacePath) {
+        DmDsDO dsDO = this.dsDal.dsMapper().selectById(dataSourceId);
+        if (dsDO == null) {
+            throw new ErrorMessageException(DmI18nUtils.getMessage(I18nDmMsgKeys.DS_NOT_EXIST_ERROR.name()));
+        }
+        List<String> levels = new ArrayList<>(namespacePath.size() + 2);
+        levels.add(String.valueOf(dsDO.getDsEnvId()));
+        levels.add(Long.toString(dataSourceId));
+        levels.addAll(namespacePath);
+        return this.parseLevels(dsDO, levels);
+    }
+
+    private DsLevels parseLevels(DmDsDO dsDO, List<String> levels) {
         if (dsDO == null || dsDO.getLifeCycleState() == LifeCycleState.DELETED || dsDO.getLifeCycleState() == LifeCycleState.DELETING) {
             throw new ErrorMessageException(DmI18nUtils.getMessage(I18nDmMsgKeys.DS_NOT_EXIST_ERROR.name()));
         }
@@ -332,7 +346,7 @@ public class DmDsConfigServiceImpl implements DmDsConfigService, UnifiedPostCons
         }
 
         List<String> dbLevels = new ArrayList<>(levels.subList(2, levels.size()));
-        return new DsLevels(envId, dsDO, levels, dbLevels, curLevelsDef, curLevelsParam);
+        return new DsLevels(levels.get(0), dsDO, levels, dbLevels, curLevelsDef, curLevelsParam);
     }
 
     @Override
@@ -370,9 +384,9 @@ public class DmDsConfigServiceImpl implements DmDsConfigService, UnifiedPostCons
 
     @Override
     public SqlParserParameters fetchSqlParserParameters(long dsId, Map<UmiTypes, Object> levelsParam) {
-        DsCacheEntry cacheEntry = this.cacheDao.queryByDsId(dsId);
+        DsEntry dsEntry = this.objectQueryDao.queryByDsId(dsId);
         RSocketSendDTO sendDTO = new RSocketSendDTO();
-        sendDTO.setClusterId(cacheEntry.getClusterId());
+        sendDTO.setClusterId(dsEntry.getClusterId());
         sendDTO.setUid(AuthDal.ROOT_USER_UID);
         sendDTO.setRSocketSendType(RSocketSendType.CLUSTER);
 
@@ -487,7 +501,7 @@ public class DmDsConfigServiceImpl implements DmDsConfigService, UnifiedPostCons
         if (StringUtils.isBlank(configKey)) {
             return;
         }
-        DsCacheEntry dmDsDO = this.cacheDao.queryByDsId(dsId);
+        DsEntry dmDsDO = this.objectQueryDao.queryByDsId(dsId);
         if (dmDsDO == null || dmDsDO.getDsType() == null) {
             return;
         }

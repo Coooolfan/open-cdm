@@ -21,10 +21,16 @@ import java.util.stream.Collectors;
 
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.clougence.clouddm.api.common.crypt.CryptService;
+import com.clougence.clouddm.api.common.exception.ErrorMessageException;
+import com.clougence.clouddm.console.web.global.i18n.DmI18nUtils;
+import com.clougence.clouddm.console.web.global.i18n.I18nDmMsgKeys;
 import com.clougence.clouddm.console.web.model.fo.UpsertUserConfigFO;
 import com.clougence.clouddm.console.web.model.lo.UpsertUserConfigLO;
 import com.clougence.clouddm.console.web.model.vo.RdpUserConfigVO;
@@ -49,32 +55,40 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class UserConfigServiceImpl implements UserConfigService {
 
-    private static final int       DEFAULT_LANGUAGE_MAX_REQUESTS         = 8;
-    private static final int       DEFAULT_LANGUAGE_MAX_REQUESTS_BY_USER = 4;
-    private static final int       DEFAULT_LANGUAGE_MAX_REQUEST_KB       = 1024;
-    private static final int       DEFAULT_SQL_FILE_MAX_SIZE             = 20;
-    private static final int       DEFAULT_DML_EXPLAIN_MAX_STATEMENTS    = 100;
-    private static final String    DEFAULT_LANGUAGE                      = "zh_CN";
+    private static final int                  DEFAULT_LANGUAGE_MAX_REQUESTS         = 8;
+    private static final int                  DEFAULT_LANGUAGE_MAX_REQUESTS_BY_USER = 4;
+    private static final int                  DEFAULT_LANGUAGE_MAX_REQUEST_KB       = 1024;
+    private static final int                  DEFAULT_SQL_FILE_MAX_SIZE             = 20;
+    private static final int                  DEFAULT_DML_EXPLAIN_MAX_STATEMENTS    = 100;
+    private static final int                  DEFAULT_AI_ANALYSIS_TIMEOUT_SEC       = 90;
+    private static final String               DEFAULT_LANGUAGE                      = "zh_CN";
 
     @Resource
-    private SystemDal              systemDal;
-    @Resource
-    private AuthDal                authDal;
-    @Resource
-    private ConsoleConfig          rdpConfig;
+    private PlatformTransactionManager        txManager;
     @Resource
     @Lazy
-    private List<RdpNotifyService> notifyServices;
+    private ProviderConfigRefresh             providerConfig;
+    @Resource
+    private SystemDal                         systemDal;
+    @Resource
+    private AuthDal                           authDal;
+    @Resource
+    private ConsoleConfig                     rdpConfig;
+    @Resource
+    private List<PluginConfigService<?>>      pluginConfigServices;
+    @Resource
+    private SqlAuditExportPluginConfigService sqlAuditExportPluginConfigService;
+    @Resource
+    @Lazy
+    private List<RdpNotifyService>            notifyServices;
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<RdpUserConfigVO> queryUserConfigVosWithNewEntries(String uid) {
-        List<DmSysUserConfDO> configs = this.systemDal.userConfMapper().listByUid(uid);
-        Map<String, DmSysUserConfDO> configMap = new HashMap<>();
-        for (DmSysUserConfDO configDO : configs) {
-            configMap.put(configDO.getConfigName(), configDO);
-        }
+        DmAuthUserDO owner = this.authDal.userMapper().queryByUid(uid);
+        Map<String, DmSysUserConfDO> configMap = configsByName(this.systemDal.userConfMapper().listByUid(uid));
 
-        List<UserConfigKvDef> defaultConfigs = fetchUserDefinedDefaultConfig(uid);
+        List<UserConfigKvDef> defaultConfigs = buildDefaultConfigs(uid, owner);
 
         Set<String> userConfigBlack;
         if (StringUtils.isNotBlank(this.rdpConfig.getUserConfigBlacklist())) {
@@ -88,30 +102,20 @@ public class UserConfigServiceImpl implements UserConfigService {
             if (userConfigBlack.contains(configDO.getConfigName())) {
                 continue;
             }
-            DmSysUserConfDO config = configMap.get(configDO.getConfigName());
-            RdpUserConfigVO v;
-            if (config == null) {
-                v = RdpConvertUtils.convertToUserConfigVO(configDO);
-                v.setNeedCreated(true);
-                resultConfigs.add(v);
-            } else {
-                v = RdpConvertUtils.convertToUserConfigVO(configDO, config);
-                resultConfigs.add(v);
-            }
+            resultConfigs.add(toUserConfigVO(configDO, configMap.get(configDO.getConfigName())));
         }
 
+        this.pluginConfigServices.forEach(service -> service.applyStatus(owner, resultConfigs));
         return resultConfigs;
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String, RdpUserConfigVO> queryWithNewEntriesAndSpecifiedConfs(String uid, List<String> configNames) {
-        List<DmSysUserConfDO> configs = this.systemDal.userConfMapper().listByUidAndConfigNames(uid, configNames);
-        Map<String, DmSysUserConfDO> configMap = new HashMap<>();
-        for (DmSysUserConfDO configDO : configs) {
-            configMap.put(configDO.getConfigName(), configDO);
-        }
+        DmAuthUserDO owner = this.authDal.userMapper().queryByUid(uid);
+        Map<String, DmSysUserConfDO> configMap = configsByName(this.systemDal.userConfMapper().listByUidAndConfigNames(uid, configNames));
 
-        List<UserConfigKvDef> defaultConfigs = fetchUserDefinedDefaultConfig(uid);
+        List<UserConfigKvDef> defaultConfigs = buildDefaultConfigs(uid, owner);
 
         Set<String> userConfigBlack;
         if (StringUtils.isNotBlank(this.rdpConfig.getUserConfigBlacklist())) {
@@ -130,58 +134,94 @@ public class UserConfigServiceImpl implements UserConfigService {
                 continue;
             }
 
-            DmSysUserConfDO config = configMap.get(configDO.getConfigName());
-            RdpUserConfigVO v;
-            if (config == null) {
-                v = RdpConvertUtils.convertToUserConfigVO(configDO);
-                v.setNeedCreated(true);
-                resultConfigs.put(configDO.getConfigName(), v);
-            } else {
-                v = RdpConvertUtils.convertToUserConfigVO(configDO, config);
-                resultConfigs.put(configDO.getConfigName(), v);
-            }
+            resultConfigs.put(configDO.getConfigName(), toUserConfigVO(configDO, configMap.get(configDO.getConfigName())));
         }
 
+        this.pluginConfigServices.forEach(service -> service.applyStatus(owner, resultConfigs.values()));
         return resultConfigs;
     }
 
-    @Transactional(rollbackFor = Throwable.class, propagation = Propagation.REQUIRED)
+    private static RdpUserConfigVO toUserConfigVO(UserConfigKvDef definition, DmSysUserConfDO savedConfig) {
+        RdpUserConfigVO config = RdpConvertUtils.convertToUserConfigVO(definition, savedConfig);
+        config.setNeedCreated(savedConfig == null);
+        return config;
+    }
+
+    private static Map<String, DmSysUserConfDO> configsByName(List<DmSysUserConfDO> configs) {
+        Map<String, DmSysUserConfDO> configMap = new HashMap<>();
+        for (DmSysUserConfDO config : configs) {
+            configMap.put(config.getConfigName(), config);
+        }
+        return configMap;
+    }
+
     @Override
     public List<UpsertUserConfigLO> upsertConfigValue(String ownerUid, UpsertUserConfigFO config) {
         List<UserConfigMO> configList = new ArrayList<>();
-        List<UpsertUserConfigLO> configLOs = new ArrayList<>();
-        List<UserConfigKvDef> defaultConfigs = fetchUserDefinedDefaultConfig(ownerUid);
-
-        if (CollectionUtils.isNotEmpty(config.getUpdateConfigs())) {
-            for (Map.Entry<String, String> configEntry : config.getUpdateConfigs().entrySet()) {
-                upsertOneConfig(ownerUid, configEntry.getKey(), configEntry.getValue(), defaultConfigs, configList, configLOs);
+        List<UpsertUserConfigLO> configLOs = new TransactionTemplate(this.txManager).execute(status -> {
+            // Serialize saves and their derived updates for this account across Console instances.
+            DmAuthUserDO owner = this.authDal.userMapper().lockByUid(ownerUid);
+            this.validateAiAnalysisConfig(config);
+            List<UserConfigKvDef> writableConfigs = new ArrayList<>();
+            for (UserConfigKvDef definition : buildDefaultConfigs(ownerUid, owner)) {
+                if (!definition.isReadOnly()) {
+                    writableConfigs.add(definition);
+                }
             }
-        }
 
-        if (CollectionUtils.isNotEmpty(config.getNeedCreateConfigs())) {
-            for (Map.Entry<String, String> configEntry : config.getNeedCreateConfigs().entrySet()) {
-                upsertOneConfig(ownerUid, configEntry.getKey(), configEntry.getValue(), defaultConfigs, configList, configLOs);
-            }
-        }
+            return saveConfigValues(ownerUid, writableConfigs, config.getUpdateConfigs(), config.getNeedCreateConfigs(), configList);
+        });
 
-        this.notifyServices.forEach(s -> s.notifyUserConfig(ownerUid, configList));
-
+        this.providerConfig.notifyUserConfig(ownerUid, configList);
         return configLOs;
     }
 
-    private void upsertOneConfig(String ownerUid, String configName, String configValue, List<UserConfigKvDef> defaultConfigs, List<UserConfigMO> configList,
-                                 List<UpsertUserConfigLO> configLOs) {
-        UserConfigKvDef defaultConfig = defaultConfigs.stream().filter(c -> {
-            return c.getConfigName().equals(configName);
-        }).findFirst().orElse(null);
-        if (defaultConfig == null) {
+    @Override
+    @Transactional(rollbackFor = Throwable.class, propagation = Propagation.REQUIRED)
+    public List<UpsertUserConfigLO> upsertSqlAuditExportConfig(String ownerUid, UpsertUserConfigFO config, String trustCertificatesPem) {
+        DmAuthUserDO owner = this.authDal.userMapper().lockByUid(ownerUid);
+        if (!isPrimary(owner)) {
+            throw new ErrorMessageException(DmI18nUtils.getMessage(I18nDmMsgKeys.SQL_AUDIT_EXPORT_PRIMARY_ACCOUNT_REQUIRED));
+        }
+
+        // This endpoint may write the trust settings that the general endpoint exposes as read-only.
+        Map<String, String> values = this.sqlAuditExportPluginConfigService.resolveConfigChanges(ownerUid, config, trustCertificatesPem);
+        return saveConfigValues(ownerUid, buildDefaultConfigs(ownerUid, owner), values, Collections.emptyMap(), new ArrayList<>());
+    }
+
+    private List<UpsertUserConfigLO> saveConfigValues(String ownerUid, List<UserConfigKvDef> writableConfigs, Map<String, String> updateConfigs, Map<String, String> createConfigs,
+                                                      List<UserConfigMO> configList) {
+        List<UpsertUserConfigLO> configLOs = new ArrayList<>();
+        upsertConfigs(ownerUid, updateConfigs, writableConfigs, configList, configLOs);
+        upsertConfigs(ownerUid, createConfigs, writableConfigs, configList, configLOs);
+
+        this.notifyServices.forEach(s -> s.notifyUserConfig(ownerUid, configList));
+        return configLOs;
+    }
+
+    private void upsertConfigs(String ownerUid, Map<String, String> values, List<UserConfigKvDef> writableConfigs, List<UserConfigMO> configList,
+                               List<UpsertUserConfigLO> configLOs) {
+        if (CollectionUtils.isEmpty(values)) {
             return;
         }
 
-        DmSysUserConfDO oldConfig = systemDal.userConfMapper().queryByUidAndConfigName(ownerUid, configName);
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            UserConfigKvDef definition = writableConfigs.stream().filter(c -> c.getConfigName().equals(entry.getKey())).findFirst().orElse(null);
+            if (definition != null) {
+                upsertOneConfig(ownerUid, definition, entry.getValue(), configList, configLOs);
+            }
+        }
+    }
+
+    private void upsertOneConfig(String ownerUid, UserConfigKvDef defaultConfig, String configValue, List<UserConfigMO> configList, List<UpsertUserConfigLO> configLOs) {
+        DmSysUserConfDO oldConfig = systemDal.userConfMapper().queryByUidAndConfigName(ownerUid, defaultConfig.getConfigName());
         String newValue = configValue;
         if (newValue != null) {
             newValue = newValue.trim();
+        }
+
+        if (defaultConfig.isSecret() && StringUtils.isNotBlank(newValue)) {
+            newValue = CryptService.INSTANCE.encryptUseDefaultKeyAndSalt(newValue);
         }
 
         if (oldConfig == null) {
@@ -194,9 +234,6 @@ public class UserConfigServiceImpl implements UserConfigService {
     private void updateConfig(String ownerUid, DmSysUserConfDO oldConfig, UserConfigKvDef defaultConfig, String newValue, List<UserConfigMO> configList,
                               List<UpsertUserConfigLO> configLOs) {
         String configName = defaultConfig.getConfigName();
-        if (defaultConfig.isSecret() && StringUtils.isNotBlank(newValue)) {
-            newValue = CryptService.INSTANCE.encryptUseDefaultKeyAndSalt(newValue);
-        }
 
         UpsertUserConfigLO configLO = new UpsertUserConfigLO();
         configLO.setConfigName(configName);
@@ -226,9 +263,7 @@ public class UserConfigServiceImpl implements UserConfigService {
         UpsertUserConfigLO configLO = new UpsertUserConfigLO();
         configLO.setConfigName(configName);
         configLO.setNeedCreate(true);
-        if (defaultConfig.isSecret()) {
-            newValue = CryptService.INSTANCE.encryptUseDefaultKeyAndSalt(newValue);
-        } else {
+        if (!defaultConfig.isSecret()) {
             configLO.setConfigValue(newValue);
         }
         configLOs.add(configLO);
@@ -252,23 +287,26 @@ public class UserConfigServiceImpl implements UserConfigService {
     }
 
     public List<UserConfigKvDef> fetchUserDefinedDefaultConfig(String uid) {
-        DmAuthUserDO userDO = authDal.userMapper().queryByUid(uid);
-        boolean isPrimary = userDO != null && (userDO.getParentId() == null || userDO.getParentId() <= 0);
-        if (isPrimary) {
+        return buildDefaultConfigs(uid, this.authDal.userMapper().queryByUid(uid));
+    }
+
+    private List<UserConfigKvDef> buildDefaultConfigs(String uid, DmAuthUserDO owner) {
+        if (isPrimary(owner)) {
             return collectConfigs(new RootUserConfig(), uid);
         } else {
             return collectConfigs(new NormalUserConfig(), uid);
         }
     }
 
+    private static boolean isPrimary(DmAuthUserDO owner) {
+        return owner != null && (owner.getParentId() == null || owner.getParentId() <= 0);
+    }
+
     @Override
     public List<DmSysUserConfDO> getSpecifiedConfigs(String uid, List<String> configNames) {
         List<DmSysUserConfDO> configs = systemDal.userConfMapper().listByUidAndConfigNames(uid, configNames);
         if (configs != null) {
-            Map<String, DmSysUserConfDO> configMap = new HashMap<>();
-            for (DmSysUserConfDO configDO : configs) {
-                configMap.put(configDO.getConfigName(), configDO);
-            }
+            Map<String, DmSysUserConfDO> configMap = configsByName(configs);
 
             List<DmSysUserConfDO> normalizedConfigs = new ArrayList<>();
             for (String configName : configNames) {
@@ -327,8 +365,48 @@ public class UserConfigServiceImpl implements UserConfigService {
 
     @Override
     public int approvalExplainMaxSize() {
-        return this.systemDal
-            .fetchSystemConf(RootUserConfig.Fields.approvalDmlExplainMaxStatements, Integer.class, DEFAULT_DML_EXPLAIN_MAX_STATEMENTS);
+        return this.systemDal.fetchSystemConf(RootUserConfig.Fields.approvalDmlExplainMaxStatements, Integer.class, DEFAULT_DML_EXPLAIN_MAX_STATEMENTS);
+    }
+
+    @Override
+    public boolean approvalAiAnalysisEnabled() {
+        Boolean enabled = this.systemDal.fetchSystemConf(RootUserConfig.Fields.approvalAiAnalysisEnabled, Boolean.class, Boolean.FALSE);
+        return Boolean.TRUE.equals(enabled);
+    }
+
+    private void validateAiAnalysisConfig(UpsertUserConfigFO config) {
+        Map<String, String> merged = new HashMap<>();
+        if (CollectionUtils.isNotEmpty(config.getUpdateConfigs())) {
+            merged.putAll(config.getUpdateConfigs());
+        }
+
+        if (CollectionUtils.isNotEmpty(config.getNeedCreateConfigs())) {
+            merged.putAll(config.getNeedCreateConfigs());
+        }
+
+        if (!merged.containsKey(RootUserConfig.Fields.approvalAiAnalysisEnabled) && !merged.containsKey(RootUserConfig.Fields.approvalAiAnalysisEngineId)) {
+            return;
+        }
+
+        boolean effectiveEnabled = merged.containsKey(RootUserConfig.Fields.approvalAiAnalysisEnabled) ? Boolean
+            .parseBoolean(merged.get(RootUserConfig.Fields.approvalAiAnalysisEnabled)) : this.approvalAiAnalysisEnabled();
+        String effectiveEngineId = merged.containsKey(RootUserConfig.Fields.approvalAiAnalysisEngineId) ? merged.get(RootUserConfig.Fields.approvalAiAnalysisEngineId) : this
+            .approvalAiAnalysisEngineId();
+        if (effectiveEnabled && StringUtils.isBlank(effectiveEngineId)) {
+            throw new ErrorMessageException("AI engine model is required when AI Approval Analysis is enabled");
+        }
+    }
+
+    @Override
+    public String approvalAiAnalysisEngineId() {
+        String engineId = this.systemDal.fetchSystemConf(RootUserConfig.Fields.approvalAiAnalysisEngineId, String.class, "");
+        return StringUtils.isBlank(engineId) ? "" : engineId.trim();
+    }
+
+    @Override
+    public int approvalAiAnalysisTimeoutSec() {
+        int timeoutSec = this.systemDal.fetchSystemConf(RootUserConfig.Fields.approvalAiAnalysisTimeoutSec, Integer.class, DEFAULT_AI_ANALYSIS_TIMEOUT_SEC);
+        return Math.max(15, Math.min(300, timeoutSec));
     }
 
     @Override

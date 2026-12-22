@@ -42,6 +42,8 @@ public interface QueryService {
 
     void closeSession(String curUid, String sessionId);
 
+    void closeEphemeralSession(String curUid, String sessionId);
+
     void commitSession(String curUid, String sessionId);
 
     void rollbackSession(String curUid, String sessionId);
@@ -50,13 +52,15 @@ public interface QueryService {
 
     void asyncExecuteQuery(DmExecSessionDO sessionDO, String batchId, List<QueryRequest> queryRequest);
 
+    void asyncExecuteQuery(DmExecSessionDO sessionDO, String batchId, List<QueryRequest> queryRequest, Runnable beforeSubmit);
+
     ResultList syncExecuteQuery(String curUid, String sessionId, QueryRequest queryRequest);
 
     boolean isExecuting(String curUid, String sessionId);
 
     boolean hasQueryResult(String curUid, String sessionId);
 
-    ResultList fetchQueryResult(String curUid, String sessionId);
+    ResultList fetchQueryResult(String curUid, String sessionId, String batchId);
 
     void changeCatalog(String curUid, String sessionId, String catalog);
 

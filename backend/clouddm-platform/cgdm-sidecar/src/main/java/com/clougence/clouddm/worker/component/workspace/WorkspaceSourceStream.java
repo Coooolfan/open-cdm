@@ -32,9 +32,7 @@ import com.clougence.clouddm.platform.plugin.DsPluginInfo;
 import com.clougence.clouddm.platform.plugin.PluginManager;
 import com.clougence.clouddm.sdk.execute.resource.DsResourceManager;
 import com.clougence.clouddm.sdk.execute.resultset.echo.ReceiveMode;
-import com.clougence.clouddm.sdk.execute.resultset.echo.ResultPhase;
-import com.clougence.clouddm.sdk.execute.resultset.echo.ResultPhaseType;
-import com.clougence.clouddm.sdk.execute.resultset.echo.ResultType;
+import com.clougence.clouddm.api.console.sqlaudit.SqlStatus;
 import com.clougence.clouddm.sdk.execute.session.*;
 import com.clougence.clouddm.sdk.execute.session.result.ValueProcessService;
 import com.clougence.clouddm.worker.component.notify.SidecarSqlNotifyService;
@@ -68,6 +66,7 @@ public class WorkspaceSourceStream implements AutoCloseable {
     private final AtomicBoolean                                     cancelled     = new AtomicBoolean(false);
     private final AtomicBoolean                                     eofReached    = new AtomicBoolean(false);
     private final AtomicBoolean                                     closed        = new AtomicBoolean(false);
+    private long queryCount;
     private volatile Session                                        remoteSession = null;
     private volatile SshTunnelHandle                                sshTunnel     = null;
     private volatile Thread                                         producerThread;
@@ -182,6 +181,7 @@ public class WorkspaceSourceStream implements AutoCloseable {
         }
         while (!this.cancelled.get()) {
             if (this.queue.offer(row, 200, TimeUnit.MILLISECONDS)) {
+                this.queryCount++;
                 return;
             }
         }
@@ -260,14 +260,8 @@ public class WorkspaceSourceStream implements AutoCloseable {
             return;
         }
         try {
-            ResultPhase phase = new ResultPhase();
-            phase.setResultType(ResultType.Phase);
-            phase.setPhaseType(ResultPhaseType.After);
-            phase.setSessionId(this.workspaceSessionId);
-            phase.setQueryId(this.plan.getSourceQueryRequest().getQueryId());
-            phase.setSuccess(success);
-            phase.setMessage(errMsg);
-            this.notifyService.finishForQuery(this.plan.getSourceQueryRequest(), phase, false);
+            SqlStatus status = success ? SqlStatus.SUCCESS : SqlStatus.FAILURE;
+            this.notifyService.finishForQuery(this.plan.getSourceQueryRequest(), this.workspaceSessionId, status, 0, this.queryCount, errMsg);
         } catch (Exception e) {
             log.warn("Failed reporting workspace source audit finish: {}", e.getMessage());
         }

@@ -15,17 +15,12 @@
  */
 package com.clougence.clouddm.init.controller;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-
 import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.clougence.clouddm.api.common.AppRestarter;
 import com.clougence.clouddm.api.common.GlobalConfUtils;
 import com.clougence.clouddm.api.common.rpc.ResWebData;
 import com.clougence.clouddm.api.common.rpc.ResWebDataUtils;
@@ -45,8 +40,6 @@ import jakarta.annotation.Resource;
 @RequestMapping(value = DmControllerUrlPrefix.CONSOLE_PREFIX + "/")
 public class InitHomeController {
 
-    private static final long RESTART_FLAG_TTL_MILLIS = 120_000L;
-
     @Resource
     private SysInitDefService defService;
 
@@ -59,7 +52,7 @@ public class InitHomeController {
 
         SystemStatusVO statusVO = new SystemStatusVO();
         SystemStatusResult dbStatus = InitDBStatusDetector.detectDBStatus(this.defService.loadSystemProperties());
-        if (isRestartPending()) {
+        if (AppRestarter.isRestartPending()) {
             statusVO.setStatus(SystemStatus.Initial);
             statusVO.setInitReason("restarting");
             statusVO.setDbError(null);
@@ -76,23 +69,5 @@ public class InitHomeController {
 
     private SystemStatus resolveInitApplicationStatus(SystemStatus status) {
         return status == SystemStatus.Ready ? SystemStatus.Initial : status;
-    }
-
-    private boolean isRestartPending() {
-        Path restartFlag = resolveRestartFlagPath();
-        if (!Files.isRegularFile(restartFlag)) {
-            return false;
-        }
-        try {
-            String flagValue = Files.readString(restartFlag, StandardCharsets.UTF_8).trim();
-            long restartAt = Long.parseLong(flagValue);
-            return System.currentTimeMillis() - restartAt <= RESTART_FLAG_TTL_MILLIS;
-        } catch (IOException | NumberFormatException e) {
-            return false;
-        }
-    }
-
-    private Path resolveRestartFlagPath() {
-        return Paths.get(GlobalConfUtils.getAppHome(), ".restarting");
     }
 }

@@ -334,6 +334,42 @@ export const PREFERENCE_TABS = [
         ]
       },
       {
+        name: 'approval-ai-analysis',
+        titleKey: 'preference-section-approval-ai-analysis',
+        fields: [
+          {
+            key: 'approvalAiAnalysisEnabled',
+            labelKey: 'preference-approval-ai-analysis-enabled',
+            helpKey: 'preference-approval-ai-analysis-enabled-help',
+            widget: 'switch',
+            defaultValue: false
+          },
+          {
+            key: 'approvalAiAnalysisEngineId',
+            labelKey: 'preference-approval-ai-analysis-engine',
+            helpKey: 'preference-approval-ai-analysis-engine-help',
+            placeholderKey: 'preference-approval-ai-analysis-engine-placeholder',
+            requiredMessageKey: 'preference-approval-ai-analysis-engine-required',
+            widget: 'select',
+            defaultValue: '',
+            required: true,
+            optionsSource: 'aiEngines',
+            dependsOnToggle: 'approvalAiAnalysisEnabled'
+          },
+          {
+            key: 'approvalAiAnalysisTimeoutSec',
+            labelKey: 'preference-approval-ai-analysis-timeout-sec',
+            helpKey: 'preference-approval-ai-analysis-timeout-sec-help',
+            widget: 'number',
+            defaultValue: 90,
+            min: 15,
+            max: 300,
+            unitKey: 'preference-unit-seconds',
+            dependsOnToggle: 'approvalAiAnalysisEnabled'
+          }
+        ]
+      },
+      {
         name: 'approval-sync',
         titleKey: 'preference-section-approval-sync',
         fields: [
@@ -354,22 +390,56 @@ export const PREFERENCE_TABS = [
     ]
   },
   {
-    name: 'mcp',
-    hidden: true,
-    labelKey: 'preference-tab-mcp',
+    name: 'sql-audit',
+    labelKey: 'preference-tab-sql-audit',
     sections: [
       {
-        name: 'mcp-service',
-        titleKey: 'preference-section-mcp-service',
+        name: 'kafka',
+        titleKey: 'preference-section-sql-audit-kafka',
+        pluginStatusField: 'sqlAuditKafkaEnabled',
         fields: [
           {
-            key: 'dmEnableMCP',
-            labelKey: 'preference-mcp-enabled',
-            helpKey: 'preference-mcp-enabled-help',
+            key: 'sqlAuditKafkaEnabled',
+            labelKey: 'preference-kafka-enabled',
             widget: 'switch',
             defaultValue: false
+          },
+          {
+            key: 'sqlAuditKafkaAddr',
+            labelKey: 'preference-kafka-addr',
+            helpKey: 'preference-kafka-addr-help',
+            widget: 'text'
+          },
+          {
+            key: 'sqlAuditKafkaTopic',
+            labelKey: 'preference-kafka-topic',
+            widget: 'text'
+          },
+          {
+            key: 'sqlAuditKafkaSecurityProtocol',
+            labelKey: 'preference-kafka-security-protocol',
+            widget: 'select',
+            defaultValue: 'PLAINTEXT',
+            options: ['PLAINTEXT', 'SSL', 'SASL_PLAINTEXT', 'SASL_SSL'].map((value) => ({ value }))
+          },
+          {
+            key: 'sqlAuditKafkaSaslMechanism',
+            labelKey: 'preference-kafka-sasl-mechanism',
+            widget: 'select',
+            clearable: true,
+            options: [{ value: 'PLAIN' }, { value: 'SCRAM-SHA-256' }, { value: 'SCRAM-SHA-512' }]
+          },
+          {
+            key: 'sqlAuditKafkaUsername',
+            labelKey: 'preference-kafka-username',
+            widget: 'text'
+          },
+          {
+            key: 'sqlAuditKafkaPassword',
+            labelKey: 'preference-kafka-password',
+            widget: 'password'
           }
-        ]
+        ].map((field) => ({ ...field, requiresPlugin: true }))
       }
     ]
   }

@@ -48,6 +48,25 @@ export default {
   name: 'AppContentHeader',
   components: { AppUserActions },
   emits: ['check-version'],
+  data() {
+    return {
+      currentClusterName: ''
+    };
+  },
+  watch: {
+    '$route.fullPath': {
+      immediate: true,
+      handler() {
+        this.syncClusterBreadcrumbName();
+      }
+    }
+  },
+  created() {
+    this.$bus.on(EVENT_BUS_NAME_LIST.SET_CLUSTER_BREADCRUMB_NAME, this.handleClusterBreadcrumbName);
+  },
+  beforeUnmount() {
+    this.$bus.off(EVENT_BUS_NAME_LIST.SET_CLUSTER_BREADCRUMB_NAME, this.handleClusterBreadcrumbName);
+  },
   computed: {
     ...mapGetters(['isDesktop']),
     ...mapState(['dmGlobalSetting', 'myCatLog', 'mySystemMenuItems', 'sidebarMenu', 'userInfo']),
@@ -102,8 +121,8 @@ export default {
       ) {
         return this.$t('nav-ri-zhi');
       }
-      if (path.indexOf('/data-access/cluster') === 0 || path.indexOf('/system/dmmachine') > -1) {
-        return this.$t('nav-cha-xun-ji-qi-lie-biao');
+      if (path.indexOf('/data-access/deployment') === 0 || path.indexOf('/data-access/cluster') === 0 || path.indexOf('/system/dmmachine') > -1) {
+        return this.$t('nav-bu-shu-guan-li');
       }
       if (path.indexOf('/data-access/rules') === 0 || path.indexOf('/system/dmrule') > -1 || path.indexOf('/system/dmspec') > -1) {
         return this.$t('an-quan-gui-fan');
@@ -179,9 +198,13 @@ export default {
         label: this.$t('cicd-bian-geng-liu-xiang-qing'),
         to: flowId ? `/cicd/${flowId}` : ''
       });
-      const machineRoot = {
-        label: this.$t('nav-cha-xun-ji-qi-lie-biao'),
-        to: '/data-access/cluster'
+      const deploymentRoot = {
+        label: this.$t('nav-bu-shu-guan-li'),
+        to: '/data-access/deployment/control'
+      };
+      const deploymentWorkerRoot = {
+        label: this.$t('nav-bu-shu-guan-li'),
+        to: '/data-access/deployment/worker'
       };
       const roleRoot = {
         label: this.$t('jiao-se'),
@@ -309,11 +332,17 @@ export default {
       if (/^\/cicd\/[^/]+$/.test(path)) {
         return [cicdRoot, { label: this.$t('cicd-bian-geng-liu-xiang-qing'), to: path }];
       }
-      if (path === '/data-access/cluster' || path === '/data-access/cluster/') {
-        return [{ ...machineRoot, to: this.$route.fullPath }];
+      if (
+        path === '/data-access/deployment' ||
+        path === '/data-access/deployment/' ||
+        path === '/data-access/deployment/control' ||
+        path === '/data-access/deployment/worker' ||
+        path === '/data-access/deployment/plugins'
+      ) {
+        return [{ ...deploymentRoot, to: this.$route.fullPath }];
       }
-      if (/^\/data-access\/cluster\/list\/[^/]+$/.test(path)) {
-        return [machineRoot, { label: this.$t('ji-qi-lie-biao'), to: this.$route.fullPath }];
+      if (/^\/data-access\/deployment\/worker\/[^/]+$/.test(path)) {
+        return [deploymentWorkerRoot, { label: this.currentClusterName || this.$t('ji-qi-lie-biao'), to: this.$route.fullPath }];
       }
       if (path === '/manager/role' || path === '/manager/role/') {
         return [{ ...roleRoot, to: this.$route.fullPath }];
@@ -406,6 +435,31 @@ export default {
         return '';
       }
       return findDsSupportName(dsType, this.dmGlobalSetting?.dsSupportNames)?.displayName || dsType;
+    },
+    syncClusterBreadcrumbName() {
+      const match = /^\/data-access\/(?:deployment\/worker|cluster\/list)\/([^/]+)$/.exec(this.$route.path);
+      if (!match) {
+        this.currentClusterName = '';
+        return;
+      }
+      const clusterId = decodeURIComponent(match[1]);
+      try {
+        const cached = localStorage.getItem(`dmcluster-${clusterId}`);
+        const parsed = cached ? JSON.parse(cached) : null;
+        this.currentClusterName = parsed?.clusterName || '';
+      } catch (e) {
+        this.currentClusterName = '';
+      }
+    },
+    handleClusterBreadcrumbName(payload) {
+      const match = /^\/data-access\/(?:deployment\/worker|cluster\/list)\/([^/]+)$/.exec(this.$route.path);
+      if (!match || !payload) {
+        return;
+      }
+      const clusterId = decodeURIComponent(match[1]);
+      if (String(payload.clusterId) === String(clusterId) && payload.clusterName) {
+        this.currentClusterName = payload.clusterName;
+      }
     }
   }
 };

@@ -20,6 +20,7 @@ import java.util.*;
 import org.springframework.stereotype.Service;
 
 import com.clougence.clouddm.api.common.exception.ErrorMessageException;
+import com.clougence.clouddm.api.common.exception.DmErrorCode;
 import com.clougence.clouddm.api.sidecar.session.execute.AsyncWaitResult;
 import com.clougence.clouddm.api.sidecar.session.execute.ExecuteRService;
 import com.clougence.clouddm.api.sidecar.session.workspace.WorkspaceQueryPlanDTO;
@@ -211,6 +212,9 @@ public class WorkspaceSessionServiceImpl implements WorkspaceSessionService {
             throw new ErrorMessageException(DmI18nUtils.getMessage(I18nDmMsgKeys.CONSOLE_QUERY_WORKER_STATUS_OFFLINE_ERROR.name(), session.getWsn()));
         }
         RSocketSendDTO sendDTO = buildSendDTO(worker);
+        if (this.execDal.sessionMapper().updateActiveBatchIfBatchNull(session.getUid(), session.getSessionId(), batchId) != 1) {
+            throw new ErrorMessageException(DmErrorCode.QUERY_SESSION_INTERRUPTED.code(), DmI18nUtils.getMessage(I18nDmMsgKeys.CONSOLE_QUERY_RECONNECT_REQUIRED.name()));
+        }
         AsyncWaitResult res = this.workspaceRService.asyncExecuteWorkspaceQuery(sendDTO, session.getSessionId(), batchId, plans);
         if (res != null && !res.isSuccess()) {
             throw new ErrorMessageException(res.getMessage());

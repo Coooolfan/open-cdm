@@ -6,21 +6,6 @@
           <div class="option border-radius-card">
             <div class="left">
               <div class="machine">
-                <div class="circle">
-                  <cc-iconfont name="machine" size="16" />
-                </div>
-                <div class="content">
-                  <div class="first">
-                    <div>{{ cluster.clusterDesc }}</div>
-                    <div>{{ cluster.clusterName }}</div>
-                  </div>
-                  <div class="second">
-                    <div>
-                      {{ CLUSTER_TYPE[cluster.cloudOrIdcName] && CLUSTER_TYPE[cluster.cloudOrIdcName].name }}
-                    </div>
-                    <div>{{ getRegionName }}</div>
-                  </div>
-                </div>
                 <Input
                   v-model="search"
                   class="text"
@@ -40,41 +25,9 @@
             </div>
           </div>
           <div class="table-container">
-            <Table :columns="workerListColumns" :data="showWorkerList" size="small" border>
+            <Table :columns="workerListColumns" :data="showWorkerList" :scroll="{ x: 'max-content' }" size="small" border>
               <template #name="{ row }">
                 {{ row.workerName }}
-                <Poptip placement="right" transfer>
-                  <cc-iconfont :size="12" name="detail" />
-                  <template #content>
-                    <div class="worker-detail">
-                      <section>
-                        <div class="title">{{ $t('chu-kou-ip') }}:</div>
-                        <div>{{ row.publicIp }}</div>
-                      </section>
-                      <section>
-                        <div class="title">{{ $t('di-qu') }}:</div>
-                        <div>{{ $t('bu-xian') }}</div>
-                      </section>
-                      <section>
-                        <div class="title">{{ $t('chuang-jian-shi-jian') }}:</div>
-                        <div>{{ $filters.formatTime(row.gmtCreate, 'YYYY-MM-DD HH:mm:ss') }}</div>
-                      </section>
-                      <section>
-                        <div class="title">{{ $t('ji-qi-lei-xing') }}:</div>
-                        <div>{{ $t('xu-ni-ji') }}</div>
-                      </section>
-                      <section>
-                        <div class="title">{{ $t('ji-qi-wei-yi-biao-shi-fu') }}:</div>
-                        <div style="margin-right: 5px">{{ row.workerSeqNumber }}</div>
-                        <cc-iconfont
-                          :size="12"
-                          name="copy"
-                          @click="copyText(`${row.workerSeqNumber}`, $t('fu-zhi-ji-qi-wei-yi-biao-shi-fu-cheng-gong'))"
-                        />
-                      </section>
-                    </div>
-                  </template>
-                </Poptip>
               </template>
               <template #desc="{ row }">
                 {{ row.workerDesc }}
@@ -84,10 +37,7 @@
                 {{ row.privateIp }}
               </template>
               <template #status="{ row }">
-                <div
-                  v-if="row.deployStatus !== 'INSTALLING' && row.deployStatus !== 'UNINSTALLING'"
-                  style="display: flex; align-items: center; white-space: nowrap"
-                >
+                <div v-if="row.deployStatus !== 'INSTALLING' && row.deployStatus !== 'UNINSTALLING'" class="flex items-center whitespace-nowrap">
                   <cc-status :type="HEALTH_LEVEL_COLOR[row.healthLevel]" />
                   {{ WORKER_STATE[row.workerState].name }}
                 </div>
@@ -115,31 +65,16 @@
                 <Tag v-else color="default">{{ $t('workspace-worker-capability-standard') }}</Tag>
               </template>
               <template #actions="{ row }">
-                <div class="work-list-table-actions">
-                  <Button
-                    :disabled="!canStart(row)"
-                    size="small"
-                    type="text"
-                    v-if="myAuth.includes('DM_WORKER_MANAGE')"
-                    @click="handleAction('start', row)"
-                  >
-                    {{ $t('qi-dong') }}
+                <div class="table-row-actions">
+                  <Button size="small" type="text" @click="openResourceMonitor(row)">
+                    {{ $t('zi-yuan-jian-kong') }}
                   </Button>
-                  <Button
-                    :disabled="!canStop(row)"
-                    size="small"
-                    v-if="myAuth.includes('DM_WORKER_MANAGE')"
-                    type="text"
-                    @click="handleAction('stop', row)"
-                  >
-                    {{ $t('ting-zhi') }}
-                  </Button>
-                  <div v-if="row.cloudOrIdcName === CLUSTER_ENV.SELF_MAINTENANCE">
+                  <template v-if="row.cloudOrIdcName === CLUSTER_ENV.SELF_MAINTENANCE">
                     <Button size="small" type="text" @click="handleAction('conf', row)">
                       {{ $t('cha-kan-pei-zhi-wen-jian') }}
                     </Button>
-                  </div>
-                  <div v-else>
+                  </template>
+                  <template v-else>
                     <Button
                       :disabled="!canInstall(row)"
                       v-if="myAuth.includes('DM_WORKER_MANAGE')"
@@ -167,19 +102,32 @@
                     >
                       {{ $t('xie-zai') }}
                     </Button>
-                  </div>
-                  <Poptip
-                    :disabled="!canDelete(row)"
-                    confirm
-                    transfer
+                  </template>
+                  <Button type="text" size="small" @click="handlePluginAction('view', row)">
+                    {{ $t('commercial-plugin.view-plugins') }}
+                  </Button>
+                  <Dropdown
                     v-if="myAuth.includes('DM_WORKER_MANAGE')"
-                    :title="$t('que-ding-shan-chu-gai-ji-qi-ma')"
-                    @on-ok="handleAction('delete', row)"
+                    trigger="click"
+                    transfer
+                    placement="bottom-end"
+                    @on-click="handleMoreAction($event, row)"
                   >
-                    <Button :disabled="!canDelete(row)" size="small" type="text">
-                      {{ $t('shan-chu') }}
+                    <Button size="small" type="text">
+                      {{ $t('geng-duo') }}
+                      <Icon type="ios-arrow-down" />
                     </Button>
-                  </Poptip>
+                    <template #list>
+                      <DropdownMenu>
+                        <DropdownItem name="start" :disabled="!canStart(row)">{{ $t('qi-dong') }}</DropdownItem>
+                        <DropdownItem name="stop" :disabled="!canStop(row)">{{ $t('ting-zhi') }}</DropdownItem>
+                        <DropdownItem name="restart" :disabled="row.workerState === 'OFFLINE' || row.workerState === 'WAIT_TO_OFFLINE'">
+                          {{ $t('chong-qi') }}
+                        </DropdownItem>
+                        <DropdownItem name="delete" divided :disabled="!canDelete(row)">{{ $t('shan-chu') }}</DropdownItem>
+                      </DropdownMenu>
+                    </template>
+                  </Dropdown>
                 </div>
               </template>
             </Table>
@@ -199,7 +147,7 @@
         />
       </div>
     </div>
-    <CCModal v-model="showAddWorkerModal" :mask-closable="false" footerHide :width="1260" :title="$t('tian-jia-ji-qi')">
+    <CCModal v-model="showAddWorkerModal" :mask-closable="false" footerHide width="min(980px, calc(100vw - 64px))" :title="$t('tian-jia-ji-qi')">
       <add-machine-modal
         v-if="showAddWorkerModal"
         :clusterId="parseInt(clusterId, 10)"
@@ -254,29 +202,43 @@
     >
       <a-input v-model:value="selectedWorker.workerDesc" type="textarea" />
     </CCModal>
+    <CCModal v-model="showResourceMonitor" :title="[$t('zi-yuan-jian-kong'), monitoredWorker.workerName].join(' · ')" :width="460">
+      <dl class="worker-resources">
+        <template v-for="metric in resourceMetrics" :key="metric.key">
+          <dt>{{ $t(metric.label) }}</dt>
+          <dd>{{ monitoredWorker[metric.key] ?? '—' }}</dd>
+        </template>
+      </dl>
+      <template #footer>
+        <Button :loading="refreshingResources" @click="refreshResources">{{ $t('shua-xin') }}</Button>
+        <Button @click="showResourceMonitor = false">{{ $t('guan-bi') }}</Button>
+      </template>
+    </CCModal>
+    <CommercialPluginDetailModal ref="details" @refresh="getWorkerList" />
   </div>
 </template>
 
 <script lang="js">
+import CommercialPluginDetailModal from '@/views/worker/components/CommercialPluginDetailModal';
 import appLogger from '@/utils/logger';
 import { cloneDeep } from '@/utils/lodash';
 import AddMachineModal from '@/views/system/cluster/components/AddMachineModal';
 // import { Modal } from 'view-ui-plus';
 import { Modal } from 'ant-design-vue';
-import { CLUSTER_ENV, CLUSTER_TYPE, DEPLOY_STATUS, HEALTH_LEVEL_COLOR, WORKER_STATE } from '@/const';
+import { CLUSTER_ENV, DEPLOY_STATUS, HEALTH_LEVEL_COLOR, WORKER_STATE } from '@/const';
+import { EVENT_BUS_NAME_LIST } from '@/utils/eventBusName';
 import { mapState } from 'vuex';
 import copyMixin from '@/mixins/copyMixin';
 
 export default {
   name: 'WorkerList',
   components: {
-    AddMachineModal
+    AddMachineModal,
+    CommercialPluginDetailModal
   },
   mixins: [copyMixin],
   data() {
     return {
-      CLUSTER_TYPE,
-      cluster: {},
       DEPLOY_STATUS,
       WORKER_STATE,
       HEALTH_LEVEL_COLOR,
@@ -303,20 +265,30 @@ export default {
       pageSize: 20,
       pageNum: 1,
       total: 0,
+      showResourceMonitor: false,
+      monitoredWorker: {},
+      refreshingResources: false,
+      resourceMetrics: [
+        { key: 'workerLoad', label: 'fu-zai' },
+        { key: 'cpuUseRatio', label: 'cpu-shi-yong-shuai' },
+        { key: 'memUseRatio', label: 'nei-cun-shi-yong-shuai' },
+        { key: 'sessionPoolUse', label: 'yi-shi-yong-hui-hua-shu' },
+        { key: 'sessionPoolMax', label: 'zui-da-hui-hua-shu' }
+      ],
       workerListColumns: [
         {
           title: this.$t('ji-qi-id'),
-          minWidth: 200,
+          minWidth: 165,
           slot: 'name'
         },
         {
           title: this.$t('ji-qi-ming-cheng'),
-          minWidth: 200,
+          minWidth: 175,
           slot: 'desc'
         },
         {
           title: this.$t('ji-qi-ip'),
-          width: 150,
+          width: 130,
           slot: 'ip'
         },
         {
@@ -330,33 +302,8 @@ export default {
           slot: 'capability'
         },
         {
-          title: this.$t('fu-zai'),
-          width: 100,
-          key: 'workerLoad'
-        },
-        {
-          title: this.$t('cpu-shi-yong-shuai'),
-          width: 150,
-          key: 'cpuUseRatio'
-        },
-        {
-          title: this.$t('nei-cun-shi-yong-shuai'),
-          width: 150,
-          key: 'memUseRatio'
-        },
-        {
-          title: this.$t('yi-shi-yong-hui-hua-shu'),
-          width: 150,
-          key: 'sessionPoolUse'
-        },
-        {
-          title: this.$t('zui-da-hui-hua-shu'),
-          width: 100,
-          key: 'sessionPoolMax'
-        },
-        {
           title: this.$t('cao-zuo'),
-          width: 300,
+          width: 370,
           key: 'action',
           fixed: 'right',
           slot: 'actions'
@@ -366,33 +313,71 @@ export default {
       workerList: [],
       showWorkerList: [],
       selectedWorker: {},
-      showEditWorkerNameModal: false,
-      regions: []
+      showEditWorkerNameModal: false
     };
   },
   computed: {
-    ...mapState(['userInfo', 'myAuth']),
-    getRegionName() {
-      let regionName = '';
-      this.regions.forEach((region) => {
-        if (region.region === this.cluster.region) {
-          regionName = region.i18nName;
-        }
-      });
-      return regionName;
-    }
+    ...mapState(['userInfo', 'myAuth'])
   },
   methods: {
+    openResourceMonitor(row) {
+      this.monitoredWorker = row;
+      this.showResourceMonitor = true;
+      this.refreshResources();
+    },
+    async refreshResources() {
+      const workerId = this.monitoredWorker.id;
+      this.refreshingResources = true;
+      try {
+        const res = await this.$services.dmWorkerListWorkers({ data: { clusterId: this.clusterId } });
+        if (res.success && this.monitoredWorker.id === workerId) {
+          const worker = res.data.find((item) => item.id === workerId);
+          if (worker) {
+            this.monitoredWorker = worker;
+          } else {
+            this.showResourceMonitor = false;
+          }
+        }
+      } finally {
+        this.refreshingResources = false;
+      }
+    },
+    handleMoreAction(action, row) {
+      if (action === 'restart') {
+        this.handlePluginAction(action, row);
+        return;
+      }
+
+      if (action === 'delete') {
+        this.$Modal.confirm({
+          title: this.$t('que-ren-shan-chu'),
+          content: this.$t('que-ding-shan-chu-gai-ji-qi-ma'),
+          className: 'dm-modal-destructive',
+          onOk: () => this.handleAction('delete', row)
+        });
+        return;
+      }
+
+      this.handleAction(action, row);
+    },
+    handlePluginAction(action, row) {
+      this.$refs.details.open({ workerId: row.id, name: row.workerName }, action);
+    },
     hideConfModal() {
       this.showConfModal = false;
     },
-    listDmRegions() {
-      this.regions = [{ region: 'customer', i18nName: this.$t('bu-xian') }];
-    },
     async queryClusterById() {
       const res = await this.$services.dmClusterQueryById({ data: { clusterId: this.clusterId } });
-      if (res.success) {
-        this.cluster = res.data;
+      if (res.success && res.data) {
+        try {
+          localStorage.setItem(`dmcluster-${this.clusterId}`, JSON.stringify(res.data));
+        } catch (e) {
+          // ignore storage errors
+        }
+        this.$bus.emit(EVENT_BUS_NAME_LIST.SET_CLUSTER_BREADCRUMB_NAME, {
+          clusterId: this.clusterId,
+          clusterName: res.data.clusterName || ''
+        });
       }
     },
     handleClickAddBtn() {
@@ -624,7 +609,6 @@ export default {
     this.clusterId = this.$route.params.clusterId;
     this.queryClusterById();
     this.getWorkerList();
-    this.listDmRegions();
   }
 };
 </script>
@@ -638,68 +622,23 @@ export default {
   .machine {
     display: flex;
     align-items: center;
-
-    .circle {
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      background-color: rgba(255, 193, 92, 1);
-      box-shadow: 0px 3px 12px 0px rgba(255, 192, 92, 1);
-      text-align: center;
-      line-height: 40px;
-      margin-left: 20px;
-    }
-
-    .content {
-      display: flex;
-      flex-direction: column;
-      margin: 0 10px;
-
-      & > div {
-        display: flex;
-      }
-
-      .first {
-        display: flex;
-        align-items: center;
-        margin-bottom: 6px;
-
-        & > div:first-child {
-          font-size: 14px;
-          font-weight: bold;
-          margin-right: 10px;
-        }
-      }
-
-      .second {
-        & > div {
-          border-radius: 14px;
-          padding: 0 5px;
-          background-color: rgba(224, 224, 224, 1);
-
-          &:first-child {
-            margin-right: 8px;
-          }
-        }
-      }
-    }
   }
 }
 
-.worker-detail {
-  display: flex;
-  flex-direction: column;
-  padding: 10px 0;
+.worker-resources {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 16px;
+  margin: 0;
 
-  section {
-    margin-left: 10px;
-    width: 250px;
-    display: flex;
-    margin-bottom: 5px;
+  dt {
+    color: var(--text-secondary);
+  }
 
-    .title {
-      font-weight: bold;
-    }
+  dd {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -757,34 +696,6 @@ export default {
 
     button + button {
       margin-left: 10px;
-    }
-  }
-}
-
-.work-list-table-actions {
-  display: flex;
-}
-
-.worker-detail {
-  display: flex;
-  flex-wrap: wrap;
-  width: 600px;
-
-  section {
-    display: flex;
-    height: 20px;
-    line-height: 20px;
-
-    .title {
-      color: #888;
-    }
-
-    div:last-child {
-      font-weight: bold;
-    }
-
-    &:not(:last-child) {
-      width: 50%;
     }
   }
 }

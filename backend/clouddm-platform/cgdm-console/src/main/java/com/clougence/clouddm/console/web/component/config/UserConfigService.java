@@ -38,6 +38,8 @@ public interface UserConfigService {
 
     List<UpsertUserConfigLO> upsertConfigValue(String ownerUid, UpsertUserConfigFO config);
 
+    List<UpsertUserConfigLO> upsertSqlAuditExportConfig(String ownerUid, UpsertUserConfigFO config, String trustCertificatesPem);
+
     void initSubAccountConfigs(String uid);
 
     int languageMaxRequests();
@@ -51,4 +53,10 @@ public interface UserConfigService {
     int sqlFileMaxSize();
 
     int approvalExplainMaxSize();
+
+    boolean approvalAiAnalysisEnabled();
+
+    String approvalAiAnalysisEngineId();
+
+    int approvalAiAnalysisTimeoutSec();
 }

@@ -33,12 +33,20 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DuplicateKeyException;
 
+import com.clougence.clouddm.platform.dal.mapper.openapi.DmOpenApiIdempotencyMapper;
+import com.clougence.clouddm.platform.dal.model.openapi.DmOpenApiIdempotencyDO;
+import com.clougence.clouddm.platform.dal.model.execution.DmExecSqlAuditOutboxDO;
+import com.clougence.clouddm.sdk.audit.SqlAuditEventType;
+import com.clougence.clouddm.platform.dal.model.system.DmSysConsoleDO;
+import com.clougence.clouddm.platform.dal.mapper.system.DmSysConsoleMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.clougence.clouddm.console.web.constants.SystemStatus;
 import com.clougence.clouddm.init.component.fixtasks.DmFixDefaultClusterWorker;
 import com.clougence.clouddm.init.component.fixtasks.DmFixSecRules;
 import com.clougence.clouddm.init.component.fixtasks.InitConsolePluginLoader;
 import com.clougence.clouddm.init.component.fixtasks.RdpFixUserRole;
+import com.clougence.clouddm.init.component.scripts_pg.V202611100001__pg_baseline_init;
+import com.clougence.clouddm.init.component.scripts_pg.V202611260002__worker_workspace_capability;
 import com.clougence.clouddm.init.component.flyway.DmFlywayInit;
 import com.clougence.clouddm.init.constant.InitSeedConstants;
 import com.clougence.clouddm.init.model.SystemStatusResult;
@@ -152,8 +160,32 @@ public class DualMetaDbIntegrationTest {
             // 4. Run Flyway migration + idempotent re-run + updateAdminUser + fix tasks
             try (ConfigurableApplicationContext ctx = startTaskContext(autoCreateUrl, pgUser, pgPass)) {
                 DmFlywayInit flywayInit = ctx.getBean(DmFlywayInit.class);
-                flywayInit.doUpgradeAndValidate();
-                flywayInit.doUpgradeAndValidate();
+                // Recreate the fork's migration history before upstream migrations are discovered.
+                var dataSource = ctx.getBean(javax.sql.DataSource.class);
+                org.flywaydb.core.Flyway.configure()
+                    .dataSource(dataSource)
+                    .table(DmFlywayInit.TABLE)
+                    .locations("classpath:empty")
+                    .javaMigrations(new V202611100001__pg_baseline_init(), new V202611260002__worker_workspace_capability())
+                    .load().migrate();
+                try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement()) {
+                    stmt.executeUpdate("""
+                        INSERT INTO dm_exec_async_task (title, owner_uid, handler_name, handler_type, status)
+                        VALUES ('legacy-running', 'test', 'test', 'test', 'RUNNING'), ('legacy-done', 'test', 'test', 'test', 'SUCCESS')
+                        """);
+                }
+                flywayInit.doUpgradeAndValidate("console-test");
+                flywayInit.doUpgradeAndValidate("console-test");
+
+                try (Connection conn = dataSource.getConnection(); Statement stmt = conn.createStatement();
+                     ResultSet rows = stmt.executeQuery("SELECT title, console_instance_id FROM dm_exec_async_task ORDER BY title")) {
+                    Assert.assertTrue(rows.next());
+                    Assert.assertEquals("legacy-done", rows.getString(1));
+                    Assert.assertNull(rows.getString(2));
+                    Assert.assertTrue(rows.next());
+                    Assert.assertEquals("legacy-running", rows.getString(1));
+                    Assert.assertEquals("console-test", rows.getString(2));
+                }
 
                 initService.updateAdminUser(autoCreateUrl, pgUser, pgPass, "admin", "admin@cdmgr.com", "Admin123456!");
 
@@ -412,9 +444,9 @@ public class DualMetaDbIntegrationTest {
             activity.setTaskStatus("RUNNING");
             activity.setContext("{\"runId\":\"run-" + suffix + "\",\"step\":1}");
             Assert.assertEquals(1, approvalDal.activityMapper().insert(activity));
-            Assert.assertEquals(1, approvalDal.activityMapper().heartbeatPreInitTask(7701L, "PRE_INIT_" + suffix, "run-" + suffix));
-            Assert.assertEquals(1, approvalDal.activityMapper().updatePreInitContext(7701L, "PRE_INIT_" + suffix, "run-" + suffix, "{\"runId\":\"run-" + suffix + "\",\"step\":2}"));
-            Assert.assertEquals(1, approvalDal.activityMapper().completePreInitTask(7701L, "PRE_INIT_" + suffix, "SUCCESS", "run-" + suffix, "{\"runId\":\"run-" + suffix + "\",\"done\":true}"));
+            Assert.assertEquals(1, approvalDal.activityMapper().heartbeatPreInitTask(7701L, "PRE_INIT_" + suffix, "run-" + suffix, new Date()));
+            Assert.assertEquals(1, approvalDal.activityMapper().updatePreInitContext(7701L, "PRE_INIT_" + suffix, "run-" + suffix, "{\"runId\":\"run-" + suffix + "\",\"step\":2}", new Date()));
+            Assert.assertEquals(1, approvalDal.activityMapper().completePreInitTask(7701L, "PRE_INIT_" + suffix, "SUCCESS", "run-" + suffix, "{\"runId\":\"run-" + suffix + "\",\"done\":true}", new Date()));
 
             // 11. SQL Script LIKE ... ESCAPE '=', PaginationInnerInterceptor, case-insensitive UNIQUE
             DmExecSqlScriptDO script = new DmExecSqlScriptDO();
@@ -535,6 +567,50 @@ public class DualMetaDbIntegrationTest {
             DmExecAsyncTaskDO reloadedTask = executionDal.asyncTaskMapper().queryById(task.getId());
             Assert.assertEquals(Long.valueOf(75L), reloadedTask.getProcessValue());
 
+            Assert.assertNotNull(authDal.openApiAuthMapper().queryActiveCredential(subUser.getAccessKey()));
+            Assert.assertNull(authDal.openApiAuthMapper().queryActiveCredential(subUser.getAccessKey().toUpperCase(Locale.ROOT)));
+            Assert.assertEquals(1, authDal.openApiAuthMapper().reserveNonce(subUser.getAccessKey(), suffix, System.currentTimeMillis() + 60000));
+
+            DmOpenApiIdempotencyMapper idempotency = ctx.getBean(DmOpenApiIdempotencyMapper.class);
+            DmOpenApiIdempotencyDO record = new DmOpenApiIdempotencyDO();
+            record.setCallerUid(subUser.getUid());
+            record.setOperationPath("/test");
+            record.setIdempotencyKey(suffix);
+            record.setHttpStatus(200);
+            record.setResponseBody("done");
+            idempotency.reserve(record);
+            idempotency.complete(record, 60000);
+            idempotency.reserve(record);
+            Assert.assertEquals("done", idempotency.queryCompleted(record).getResponseBody());
+
+            DmExecSqlAuditOutboxDO event = new DmExecSqlAuditOutboxDO();
+            event.setEventId(suffix);
+            event.setPrimaryUid(InitSeedConstants.ADMIN_UID);
+            event.setQueryId(suffix);
+            event.setExecutionAttempt(1);
+            event.setEventType(SqlAuditEventType.PREPARE);
+            event.setPayload("{}");
+            var outbox = executionDal.sqlAuditOutboxMapper();
+            outbox.insertIfAbsent(event);
+            outbox.insertIfAbsent(event);
+            var pending = outbox.lockClaimable(10);
+            Assert.assertEquals(1, pending.size());
+            outbox.markSending(List.of(pending.get(0).getId()), suffix, 60000);
+            Assert.assertEquals(1, outbox.confirmDelivery(event.getPrimaryUid(), suffix, suffix));
+
+            DmSysConsoleDO console = new DmSysConsoleDO();
+            console.setInstanceId(suffix);
+            console.setConsoleInstanceId(suffix);
+            console.setAdvertiseUrl("http://localhost");
+            console.setState("READY");
+            DmSysConsoleMapper consoles = ctx.getBean(DmSysConsoleMapper.class);
+            Assert.assertEquals(1, consoles.insertConsole(console));
+            Assert.assertNotNull(consoles.queryAliveByConsoleInstanceId(suffix));
+            String owner = consoles.querySchedulerOwnerInstanceId();
+            Assert.assertEquals(1, consoles.updateSchedulerOwnerInstanceId(owner, suffix));
+            Assert.assertEquals(1, consoles.updateSchedulerOwnerInstanceId(suffix, owner));
+            systemDal.pluginStateMapper().listAll();
+
             // 15. Workspace worker capability column + queryConnectedWorkspaceByClusterId
             DmSysWorkerDO worker = new DmSysWorkerDO();
             worker.setClusterId(1L);
@@ -548,13 +624,17 @@ public class DualMetaDbIntegrationTest {
             worker.setWorkerDesc("Workspace Worker " + suffix);
             worker.setUid(InitSeedConstants.ADMIN_UID);
             worker.setLifeCycleState(LifeCycleState.CREATED);
+            worker.setOwnerInstanceId("console-test");
+            worker.setConnectionGeneration(1L);
             worker.setWorkspaceEnabled(false);
             Assert.assertEquals(1, systemDal.workerMapper().insert(worker));
             Assert.assertTrue(systemDal.workerMapper().queryConnectedWorkspaceByClusterId(1L).stream()
                 .noneMatch(w -> worker.getWorkerSeqNumber().equals(w.getWorkerSeqNumber())));
 
             ArgSysWorkerObj statsUpdate = new ArgSysWorkerObj();
-            statsUpdate.setWorkerId(worker.getId());
+            statsUpdate.setWorkerSeqNumber(worker.getWorkerSeqNumber());
+            statsUpdate.setOwnerInstanceId(worker.getOwnerInstanceId());
+            statsUpdate.setConnectionGeneration(worker.getConnectionGeneration());
             statsUpdate.setWorkspaceEnabled(true);
             systemDal.workerMapper().updateWorkerDynamicStats(statsUpdate);
             List<DmSysWorkerDO> wsWorkers = systemDal.workerMapper().queryConnectedWorkspaceByClusterId(1L);
@@ -565,7 +645,7 @@ public class DualMetaDbIntegrationTest {
 
     private static void runFlywayUpgrade(String jdbcUrl, String user, String pass) {
         try (ConfigurableApplicationContext ctx = startTaskContext(jdbcUrl, user, pass)) {
-            ctx.getBean(DmFlywayInit.class).doUpgradeAndValidate();
+            ctx.getBean(DmFlywayInit.class).doUpgradeAndValidate("console-test");
         }
     }
 

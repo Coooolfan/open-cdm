@@ -46,7 +46,7 @@ import com.clougence.clouddm.console.web.global.i18n.I18nDmMsgKeys;
 import com.clougence.clouddm.console.web.model.fo.editor.query.WsQueryFO;
 import com.clougence.clouddm.console.web.util.DmDsUtils;
 import com.clougence.clouddm.platform.dal.access.DataSourceDal;
-import com.clougence.clouddm.platform.dal.access.ObjectCacheDao;
+import com.clougence.clouddm.platform.dal.access.ObjectQueryDao;
 import com.clougence.clouddm.platform.dal.model.datasource.DmDsDO;
 import com.clougence.clouddm.platform.dal.model.secrule.WarnLevel;
 import com.clougence.clouddm.platform.plugin.PluginManager;
@@ -80,7 +80,7 @@ public class WorkspacePlanBuilder {
     @Resource
     private DataSourceDal            dsDal;
     @Resource
-    private ObjectCacheDao           objectCacheDao;
+    private ObjectQueryDao           objectQueryDao;
     @Resource
     private DmDsConfigService        dmDsConfigService;
     @Resource
@@ -134,7 +134,7 @@ public class WorkspacePlanBuilder {
 
     private WorkspaceSourcePlanDTO resolveAndAuthorizeSource(String puid, String uid, long clusterId, WsQueryFO queryFO, WorkspaceSourceRef ref, List<DmDsDO> ownerDsList) {
         DmDsDO dsDO = resolveDatasource(ref.getDsName(), clusterId, ownerDsList);
-        this.objectCacheDao.ownDataSource(puid, dsDO.getId());
+        this.objectQueryDao.ownDataSource(puid, dsDO.getId());
 
         DataSourceType dsType = dsDO.getDataSourceType();
         DsLevels baseLevels = this.dmDsConfigService.parseLevels(List.of(String.valueOf(dsDO.getDsEnvId()), String.valueOf(dsDO.getId())));

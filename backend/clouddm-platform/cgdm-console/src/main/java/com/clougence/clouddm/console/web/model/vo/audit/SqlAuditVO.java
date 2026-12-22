@@ -41,12 +41,14 @@ public class SqlAuditVO {
     private Requester               requester;
     private List<SqlAuditRequestVO> requests;
     private long                    affectLine;
+    private long                    queryCount;
     private SqlStatus               status;
 
     private boolean                 rewrite;
     private String                  originalSql;
 
     private Long                    dsId;
+    private Long                    envId;
     private String                  dsDesc;
     private String                  dsResourceId;
     private String                  dsRemark;

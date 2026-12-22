@@ -18,12 +18,12 @@ package com.clougence.rdp.service.impl;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.clougence.clouddm.api.common.crypt.CryptService;
-import com.clougence.clouddm.api.common.crypt.PasswordInfo;
 import com.clougence.clouddm.api.common.exception.ErrorMessageException;
 import com.clougence.clouddm.api.common.rpc.ResWebData;
 import com.clougence.clouddm.api.common.rpc.ResWebDataUtils;
@@ -45,6 +45,7 @@ import com.clougence.clouddm.console.web.model.vo.PwdPolicyVO;
 import com.clougence.clouddm.console.web.model.vo.RdpUserAkSkVO;
 import com.clougence.clouddm.console.web.service.auth.RdpRoleService;
 import com.clougence.clouddm.console.web.service.auth.RdpUserService;
+import com.clougence.clouddm.console.web.service.auth.ResourceTransferService;
 import com.clougence.clouddm.console.web.service.login.LoginMFAService;
 import com.clougence.clouddm.console.web.util.RdpAuthUtils;
 import com.clougence.clouddm.console.web.util.RdpConvertUtils;
@@ -62,7 +63,10 @@ import com.clougence.clouddm.sdk.security.login.LoginResponse;
 import com.clougence.rdp.service.RdpNotifyService;
 import com.clougence.rdp.service.RdpVerifyService;
 import com.clougence.rdp.service.enumeration.UserOperationType;
-import com.clougence.rdp.service.model.*;
+import com.clougence.rdp.service.model.AddSubAccountMO;
+import com.clougence.rdp.service.model.CheckSubAccountMO;
+import com.clougence.rdp.service.model.UpdateUserInfoMO;
+import com.clougence.rdp.service.model.ValidateResultMO;
 import com.clougence.utils.StringUtils;
 
 import jakarta.annotation.Resource;
@@ -76,25 +80,28 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class RdpUserServiceImpl implements RdpUserService, DmUserService {
     @Resource
-    private AuthDal                authDal;
+    private ObjectProvider<ResourceTransferService> resourceTransferProvider;
+
     @Resource
-    private RdpRoleService         rdpRoleService;
+    private AuthDal                                 authDal;
     @Resource
-    private RdpVerifyService       rdpVerifyService;
+    private RdpRoleService                          rdpRoleService;
     @Resource
-    private NamingDao              namingDao;
+    private RdpVerifyService                        rdpVerifyService;
     @Resource
-    private SystemDal              systemDal;
+    private NamingDao                               namingDao;
     @Resource
-    private UserConfigService      userConfigService;
+    private SystemDal                               systemDal;
     @Resource
-    private DmAuthLabelService     authLabelService;
+    private UserConfigService                       userConfigService;
     @Resource
-    private List<RdpNotifyService> notifyServices;
+    private DmAuthLabelService                      authLabelService;
     @Resource
-    private LoginMFAService        loginMFAService;
+    private List<RdpNotifyService>                  notifyServices;
     @Resource
-    private SessionService         sessionService;
+    private LoginMFAService                         loginMFAService;
+    @Resource
+    private SessionService                          sessionService;
 
     @Override
     public List<AuthInfo> allAuthLabelByUser(String puid, String uid) {
@@ -598,7 +605,7 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
     }
 
     @Override
-    public List<ListUserVO> listSubAccounts(String puid, ListSubAccountsFO fo) {
+    public List<ListUserVO> listSubAccounts(String puid, String operatorUid, ListSubAccountsFO fo) {
         DmAuthUserDO parentUser = this.authDal.userMapper().queryByUid(puid);
 
         String prefix = StringUtils.isBlank(fo.getUserNameOrSubAccountPrefix()) ? null : fo.getUserNameOrSubAccountPrefix();
@@ -609,8 +616,9 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
             roleMap.put(role.getId(), role);
         }
 
+        DmAuthUserDO operator = puid.equals(operatorUid) ? parentUser : this.authDal.userMapper().queryByUid(operatorUid);
         return subAccounts.stream().map(u -> {
-            ListUserVO vo = RdpConvertUtils.convertToListUserVO(u, roleMap);
+            ListUserVO vo = RdpConvertUtils.convertToListUserVO(u, parentUser, operator, roleMap);
             fillMfaInfo(vo, u.getUid());
             return vo;
         }).collect(Collectors.toList());
@@ -733,7 +741,7 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
     @Transactional(rollbackFor = Throwable.class, propagation = Propagation.REQUIRED)
     @Override
     public AddSubAccountMO addSubAccountForInternal(String puid, AddSubAccountFO fo) {
-        DmAuthUserDO primaryUser = this.authDal.userMapper().queryByUid(puid);
+        DmAuthUserDO primaryUser = lockSubAccountOwner(puid, true);
 
         try {
             this.addSubAccountCheck(fo, primaryUser, false, false);
@@ -776,6 +784,11 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
     public UpdateUserInfoMO updateSubAccount(UpdateSubAccountFO fo, String puid) {
         UpdateUserInfoMO mo = new UpdateUserInfoMO();
 
+        DmAuthUserDO primaryUser = null;
+        if (fo.getAccount() != null || fo.getPhone() != null || fo.getEmail() != null) {
+            primaryUser = lockSubAccountOwner(puid, fo.getAccount() != null);
+        }
+
         // locked even for profile-only edits: the write below is a full-row update
         DmAuthUserDO oldUser = this.authDal.userMapper().lockByUid(fo.getTargetUid());
         if (oldUser == null) {
@@ -783,7 +796,9 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
             mo.setErrorMsg(DmI18nUtils.getMessage(I18nRdpMsgKeys.USER_NOT_EXIST_ERROR.name()));
             return mo;
         }
-        DmAuthUserDO primaryUser = this.authDal.userMapper().queryByUid(puid);
+        if (primaryUser == null) {
+            primaryUser = this.authDal.userMapper().queryByUid(puid);
+        }
         if (fo.getRoleId() != null) {
             DmAuthRoleDO roleDO = this.rdpRoleService.fetchRoleById(fo.getRoleId());
             if (roleDO == null) {
@@ -883,6 +898,14 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
         return mo;
     }
 
+    private DmAuthUserDO lockSubAccountOwner(String puid, boolean changesAccount) {
+        // Login names are global. Contact details are unique within the primary account.
+        if (changesAccount && !AuthDal.ROOT_USER_UID.equals(puid)) {
+            this.authDal.userMapper().lockByUid(AuthDal.ROOT_USER_UID);
+        }
+        return this.authDal.userMapper().lockByUid(puid);
+    }
+
     @Override
     public CheckSubAccountMO checkSubAccount(String puid, CheckSubAccountFO fo) {
         String content = fo.getCheckContent();
@@ -928,6 +951,7 @@ public class RdpUserServiceImpl implements RdpUserService, DmUserService {
         if (userDO == null) {
             throw new ErrorMessageException(DmI18nUtils.getMessage(I18nRdpMsgKeys.USER_NOT_EXIST_ERROR.name()));
         }
+        this.resourceTransferProvider.getObject().checkBeforeDeletion(puid, targetUid);
         rdpVerifyService.dropUserVerify(userDO.getUid());
         authDal.userMapper().deleteById(userDO.getId());
         authDal.resMapper().deleteByUser(userDO.getUid());

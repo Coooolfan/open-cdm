@@ -97,11 +97,11 @@ The system automatically enters the initialization wizard. After completing data
 
 ```bash
 # One-click startup
-docker run -d --name cgdm-alone -p 8222:8222 bladepipe/cgdm-alone:4.8.0
+docker run -d --name cgdm-alone -p 8222:8222 bladepipe/cgdm-alone:4.9.1
 
 # China registry acceleration
 docker run -d --name cgdm-alone -p 8222:8222 \
-  cloudcanal-registry.cn-shanghai.cr.aliyuncs.com/clougence/cgdm-alone:4.8.0
+  cloudcanal-registry.cn-shanghai.cr.aliyuncs.com/clougence/cgdm-alone:4.9.1
 ```
 
 Persistent data volumes:
@@ -114,7 +114,7 @@ docker run -d --name cgdm-alone \
   -v cgdm_alone_logs:/root/cgdm/alone/logs \
   -v cgdm_alone_data:/root/cgdm/alone/data \
   -v cgdm_mysql_data:/var/lib/mysql \
-  bladepipe/cgdm-alone:4.8.0
+  bladepipe/cgdm-alone:4.9.1
 
 # Mount to host directories
 mkdir -p /data/cgdm/{conf,logs,data,mysql}
@@ -125,7 +125,7 @@ docker run -d --name cgdm-alone \
   -v /data/cgdm/logs:/root/cgdm/alone/logs \
   -v /data/cgdm/data:/root/cgdm/alone/data \
   -v /data/cgdm/mysql:/var/lib/mysql \
-  bladepipe/cgdm-alone:4.8.0
+  bladepipe/cgdm-alone:4.9.1
 ```
 
 When `/data/cgdm/conf` is empty, the container initializes it with the default configuration files on startup.
@@ -137,7 +137,7 @@ After the build is complete, deployment files named `docker-alone-xxx.yml` will 
 ```yml
 services:
   dm_alone:
-    image: clougence/cgdm-alone:4.8.0
+    image: clougence/cgdm-alone:4.9.1
     container_name: cgdm-alone
     restart: always
     ports:
@@ -275,7 +275,7 @@ docker run -d --name dm_console \
   -e DB_DATABASE=cdmgr \
   -e DB_USERNAME=root \
   -e DB_PASSWORD=123456 \
-  bladepipe/cgdm-console:4.8.0
+  bladepipe/cgdm-console:4.9.1
 
 # Start Sidecar
 docker run -d --name dm_sidecar \
@@ -286,13 +286,13 @@ docker run -d --name dm_sidecar \
   -e DM_CLIENT_WSN=<replace_with_actual_value> \
   -e APP_SERVE_NAME=dm_console \
   -e APP_SERVE_PORT=8008 \
-  bladepipe/cgdm-sidecar:4.8.0
+  bladepipe/cgdm-sidecar:4.9.1
 ```
 
 For China deployment, simply replace the images with:
 
-- `cloudcanal-registry.cn-shanghai.cr.aliyuncs.com/clougence/cgdm-console:4.8.0`
-- `cloudcanal-registry.cn-shanghai.cr.aliyuncs.com/clougence/cgdm-sidecar:4.8.0`
+- `cloudcanal-registry.cn-shanghai.cr.aliyuncs.com/clougence/cgdm-console:4.9.1`
+- `cloudcanal-registry.cn-shanghai.cr.aliyuncs.com/clougence/cgdm-sidecar:4.9.1`
 
 ### 4.3 Use Docker Compose
 
@@ -314,7 +314,7 @@ services:
     command: [ "mysqld", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
 
   dm_console:
-    image: clougence/cgdm-console:x86_64-4.8.0
+    image: clougence/cgdm-console:x86_64-4.9.1
     container_name: cgdm-console
     restart: always
     ports:
@@ -338,7 +338,7 @@ services:
       DB_PASSWORD: 123456
 
   dm_sidecar:
-    image: clougence/cgdm-sidecar:x86_64-4.8.0
+    image: clougence/cgdm-sidecar:x86_64-4.9.1
     container_name: cgdm-sidecar
     restart: always
     depends_on:
@@ -427,6 +427,40 @@ kubectl -n cgdm logs statefulset/dm-mysql
 ```
 
 In production, also replace the default MySQL password, adjust PVC capacity based on data volume, and manage sensitive configuration with `Secret`.
+
+### 4.5 Enabling Multiple Consoles
+
+Multi-Console HA applies only to separate **Console + Sidecar** deployments (not Alone). Default templates run a single Console; when scaling out, configure an external load balancer and keep separate config, log, and cache directories per replica.
+
+#### 1. Instance Configuration
+
+Every Console requires a stable, unique `clouddm.console.cluster.instance-id` (including single-node and Alone; reuse the same ID across restarts and upgrades to preserve task ownership). To enable multiple Consoles, configure:
+
+```properties
+clouddm.console.cluster.enabled=true
+clouddm.console.cluster.instance-id=console-a
+clouddm.console.cluster.advertise-url=http://console-a.internal:8222
+clouddm.console.cluster.secret=<shared-cluster-signing-secret>
+```
+
+- `advertise-url` must be this instance's internal HTTP address reachable directly by other Consoles (not the load balancer address).
+- Docker environment variables: `CONSOLE_INSTANCE_ID`, `CONSOLE_CLUSTER_ENABLED`, `CONSOLE_CLUSTER_ADVERTISE_URL` (falls back to `POD_IP` or container private IP if omitted), and `CONSOLE_CLUSTER_SECRET`.
+
+#### 2. Cluster Consistency
+
+- All Consoles must share the **same MySQL database**, release version, and JWT/encryption configuration.
+- Provision drivers, plugins, and RSocket trust settings on each Console individually; **online driver downloads are not synced across Consoles**, so ensure newly added or upgraded drivers are ready on every replica.
+
+#### 3. Load Balancer & Networking
+
+- **Web ingress (8222)**: Forward HTTP/WebSocket traffic to all Consoles, preserve WebSocket upgrades for `/api/entry/ws/channel`, and disable session affinity.
+- **Sidecar ingress (8008)**: Use private L4 TCP passthrough and preserve RSocket TLS between Console and Sidecar (do not terminate TLS at ingress).
+- **Readiness & peer access**: Use `GET /health/ready` (`200`) for readiness checks, and allow direct Console-to-Console access to each instance's internal HTTP address.
+
+#### 4. Operations & Failover Notes
+
+- After an ungraceful exit, the same `instance-id` can restart once its previous lease expires. A Console that loses its lease stops accepting new work and must be restarted before returning to ingress.
+- If the originating Console exits or a Worker session becomes invalid mid-execution, results during disconnection may be incomplete. CloudDM **never auto-resends SQL, commits, or rolls back**; verify the actual database state before reconnecting manually.
 
 ---
 

@@ -40,25 +40,31 @@ import lombok.extern.slf4j.Slf4j;
 public class SystemDalImpl implements SystemDal {
 
     @Resource
-    private DmSysAttachmentMapper attachmentMapper;
+    private DmSysAttachmentMapper    attachmentMapper;
     @Resource
-    private DmSysClusterMapper    clusterMapper;
+    private DmSysClusterMapper       clusterMapper;
     @Resource
-    private DmSysEnvMapper        envMapper;
+    private DmSysPluginMapper        pluginMapper;
     @Resource
-    private DmSysEnvParamMapper   envParamMapper;
+    private DmSysPluginVersionMapper pluginVersionMapper;
     @Resource
-    private DmSysMessengerMapper  messengerMapper;
+    private DmSysPluginStateMapper   pluginStateMapper;
     @Resource
-    private DmSysUserConfMapper   userConfMapper;
+    private DmSysEnvMapper           envMapper;
     @Resource
-    private DmSysWorkerMapper     workerMapper;
+    private DmSysEnvParamMapper      envParamMapper;
     @Resource
-    private DmSshConfigMapper     sshConfigMapper;
+    private DmSysMessengerMapper     messengerMapper;
     @Resource
-    private AuthDal               authDal;
+    private DmSysUserConfMapper      userConfMapper;
     @Resource
-    private JdbcTemplate          jdbcTemplate;
+    private DmSysWorkerMapper        workerMapper;
+    @Resource
+    private DmSshConfigMapper        sshConfigMapper;
+    @Resource
+    private AuthDal                  authDal;
+    @Resource
+    private JdbcTemplate             jdbcTemplate;
 
     @Override
     public DmSysAttachmentMapper attachmentMapper() {
@@ -68,6 +74,21 @@ public class SystemDalImpl implements SystemDal {
     @Override
     public DmSysClusterMapper clusterMapper() {
         return clusterMapper;
+    }
+
+    @Override
+    public DmSysPluginMapper pluginMapper() {
+        return pluginMapper;
+    }
+
+    @Override
+    public DmSysPluginVersionMapper pluginVersionMapper() {
+        return pluginVersionMapper;
+    }
+
+    @Override
+    public DmSysPluginStateMapper pluginStateMapper() {
+        return pluginStateMapper;
     }
 
     @Override

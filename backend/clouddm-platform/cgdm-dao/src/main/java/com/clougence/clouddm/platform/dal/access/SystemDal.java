@@ -26,6 +26,12 @@ public interface SystemDal {
 
     DmSysClusterMapper clusterMapper();
 
+    DmSysPluginMapper pluginMapper();
+
+    DmSysPluginVersionMapper pluginVersionMapper();
+
+    DmSysPluginStateMapper pluginStateMapper();
+
     DmSysEnvMapper envMapper();
 
     DmSysEnvParamMapper envParamMapper();

@@ -116,21 +116,10 @@ cd package && ./package.sh --docker x86_64
 ### Java Code Formatting
 
 - The project uses Eclipse code formatting configuration (`codeformat.xml`)
-- IntelliJ IDEA users should install the **Eclipse Code Formatter** plugin and import `codeformat.xml`
+- IntelliJ IDEA users can install the **Eclipse Code Formatter** plugin and import `codeformat.xml`
 - Indentation: 4 spaces
 - Encoding: UTF-8
 - Maintain consistent file headers with copyright notice
-
-Open the project in IDEA, wait for indexing, and save your files. Then run from the repository root:
-
-```bash
-./scripts/format_java.sh               # Optimize imports and format changed Java files
-./scripts/format_java.sh --check       # Check without modifying files
-./scripts/format_java.sh --dry-run     # Preview the file list
-./scripts/format_java.sh --format-only # Format only; IDEA is not required
-```
-
-The script uses IDEA's import settings and `codeformat.xml`, without updating Git's index.
 
 ### Coding Style
 

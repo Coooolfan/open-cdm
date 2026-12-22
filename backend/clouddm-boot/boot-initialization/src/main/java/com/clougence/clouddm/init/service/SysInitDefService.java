@@ -21,6 +21,8 @@ import java.util.*;
 
 import org.springframework.stereotype.Service;
 
+import com.clougence.clouddm.api.common.GlobalConfUtils;
+import com.clougence.clouddm.console.web.component.config.ConsoleClusterProperties;
 import com.clougence.clouddm.console.web.global.i18n.DmI18nUtils;
 import com.clougence.clouddm.init.constant.InitSeedConstants;
 import com.clougence.clouddm.init.model.InitFieldDef;
@@ -89,6 +91,10 @@ public class SysInitDefService {
             copy.setDescription(def.getDescription());
 
             String value = runtimeProps.getProperty(def.getPropertyKey());
+            if (ConsoleClusterProperties.INSTANCE_ID_PROPERTY.equals(def.getPropertyKey())) {
+                value = ConsoleClusterProperties.resolveInstanceId(value);
+            }
+
             if (StringUtils.isBlank(value)) {
                 value = initDefaults.getProperty(def.getPropertyKey());
             }
@@ -106,11 +112,12 @@ public class SysInitDefService {
     public Properties loadSystemProperties() {
         Properties props = new Properties();
         try {
-            if (isAloneMode()) {
+            if (GlobalConfUtils.isAloneMode()) {
                 loadRuntimeProperties(props, DEFAULT_ALONE_CONFIG, ALONE_CONFIG);
             } else {
                 loadRuntimeProperties(props, DEFAULT_CONSOLE_CONFIG, CONSOLE_CONFIG);
             }
+
             overlaySystemProperties(props);
         } catch (Exception e) {
             log.error("[SysInitService] Failed to load runtime properties", e);
@@ -121,11 +128,12 @@ public class SysInitDefService {
     private Properties loadDefaultConfigProperties() {
         Properties props = new Properties();
         try {
-            if (isAloneMode()) {
+            if (GlobalConfUtils.isAloneMode()) {
                 loadRuntimeProperties(props, DEFAULT_ALONE_CONFIG, ALONE_CONFIG);
             } else {
                 loadRuntimeProperties(props, DEFAULT_CONSOLE_CONFIG, CONSOLE_CONFIG);
             }
+
             overlaySystemProperties(props, INIT_APP_OVERRIDE_CONFIG_KEYS);
         } catch (Exception e) {
             log.error("[SysInitService] Failed to load default config properties", e);
@@ -176,6 +184,4 @@ public class SysInitDefService {
             }
         });
     }
-
-    private boolean isAloneMode() { return "embedded".equals(System.getProperty("app.mode")); }
 }

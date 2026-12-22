@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import com.clougence.clouddm.base.metadata.ds.ConfigValType;
 import com.clougence.clouddm.console.web.component.approval.model.ApprovalAnalysisStateMO;
 import com.clougence.clouddm.console.web.component.approval.model.ApprovalExecutionStateMO;
+import com.clougence.clouddm.console.web.component.approval.model.SqlExplainResultMO;
 import com.clougence.clouddm.console.web.component.config.UserConfigKvDef;
 import com.clougence.clouddm.console.web.component.dsconfig.mode.DsConfigKvDef;
 import com.clougence.clouddm.console.web.constants.LoginAuthType;
@@ -48,6 +49,7 @@ import com.clougence.clouddm.platform.dal.model.auth.*;
 import com.clougence.clouddm.platform.dal.model.datasource.DmDsConfigKv4DmDO;
 import com.clougence.clouddm.platform.dal.model.datasource.DmDsDO;
 import com.clougence.clouddm.platform.dal.model.system.DmSysUserConfDO;
+import com.clougence.clouddm.sdk.execute.explain.ExplainPlanSpi;
 import com.clougence.clouddm.sdk.security.auth.AuthInfo;
 import com.clougence.clouddm.sdk.security.auth.AuthInfoType;
 import com.clougence.clouddm.sdk.security.auth.AuthKind;
@@ -56,6 +58,7 @@ import com.clougence.clouddm.sdk.service.approval.ApprovalActivityStatus;
 import com.clougence.clouddm.sdk.service.config.ConfigData;
 import com.clougence.clouddm.sdk.service.config.RoleData;
 import com.clougence.clouddm.sdk.service.config.UserData;
+import com.clougence.clouddm.sdk.sql.analysis.behavior.BehaviorAction;
 import com.clougence.utils.ExceptionUtils;
 import com.clougence.utils.JsonUtils;
 import com.clougence.utils.StringUtils;
@@ -83,10 +86,13 @@ public class RdpConvertUtils {
         }
     }
 
-    public static ListUserVO convertToListUserVO(DmAuthUserDO userDO, Map<Long, DmAuthRoleDO> roleMap) {
+    public static ListUserVO convertToListUserVO(DmAuthUserDO userDO, DmAuthUserDO primaryUser, DmAuthUserDO operator, Map<Long, DmAuthRoleDO> roleMap) {
         if (userDO == null) {
             return null;
         }
+
+        DmAuthRoleDO roleDO = roleMap.get(userDO.getRoleId());
+        DmAuthRoleDO operatorRole = operator == null ? null : roleMap.get(operator.getRoleId());
 
         ListUserVO vo = new ListUserVO();
         vo.setUid(userDO.getUid());
@@ -96,8 +102,7 @@ public class RdpConvertUtils {
         vo.setUsername(userDO.getUsername());
 
         vo.setRoleId(userDO.getRoleId());
-        if (roleMap.containsKey(userDO.getRoleId())) {
-            DmAuthRoleDO roleDO = roleMap.get(userDO.getRoleId());
+        if (roleDO != null) {
             if (roleDO.isInnerTag()) {
                 vo.setInnerRole(true);
                 vo.setRoleName(DmI18nUtils.getMessage(roleDO.getRoleName()));
@@ -105,6 +110,7 @@ public class RdpConvertUtils {
                 vo.setRoleName(roleDO.getAliasName());
             }
         }
+        vo.setCanManageOpenApiCredentials(RdpAuthUtils.canManageSubAccountCredentials(primaryUser, operator, userDO, operatorRole, roleDO));
 
         vo.setBindType(userDO.getBindType());
         vo.setBindAccount(userDO.getBindAccount());
@@ -169,6 +175,22 @@ public class RdpConvertUtils {
         roleLabels.retainAll(currentAllAuth);
         vo.setRoleLabels(roleLabels);
         vo.setSelectedRoleLabels(extractSelectedRoleAuthLabels(info.getRoleAuthLabels(), currentAllAuth));
+        return vo;
+    }
+
+    /**
+     * Used when a single role is opened: adds the resource scope on top of the list data.
+     * The resource scope can be long and the role list does not need it, so the list API does not return it; only this converter does.
+     */
+    public static RoleVO convertToRoleDetailVO(DmAuthRoleDO info, List<String> currentAllAuth) {
+        RoleVO vo = convertToRoleVO(info, currentAllAuth);
+
+        // Built-in roles and roles that existed before the upgrade have no resource scope; return an empty list for all of them
+        List<RsRoleResPathObj> roleResPaths = info.getRoleResPaths();
+        if (roleResPaths == null) {
+            roleResPaths = new ArrayList<>();
+        }
+        vo.setRoleResPaths(roleResPaths);
         return vo;
     }
 
@@ -345,8 +367,11 @@ public class RdpConvertUtils {
         String value = configValue == null ? config.getConfigValue() : configValue.getConfigValue();
         if (config.isSecret()) {
             vo.setSecret(true);
+            vo.setSecretConfigured(configValue != null && StringUtils.isNotBlank(value));
+            vo.setDefaultValue("");
         } else {
             vo.setConfigValue(value);
+            vo.setDefaultValue(config.getDefaultValue());
         }
 
         vo.setDescription(DmI18nUtils.getMessage(config.getDescKey()));
@@ -358,7 +383,6 @@ public class RdpConvertUtils {
 
         vo.setConfBelong(config.getConfBelong().getCloudAliasName());
         vo.setUid(config.getUid());
-        vo.setDefaultValue(config.getDefaultValue());
         vo.setReadOnly(config.isReadOnly());
         vo.setValueRange(config.getValueRange());
         vo.setConfValType(config.getConfValType() == null ? ConfigValType.TEXT : config.getConfValType());
@@ -640,9 +664,38 @@ public class RdpConvertUtils {
             vo.setSkippedBySizeLimit(item.getSkippedBySizeLimit());
             vo.setSkippedByCountLimit(item.getSkippedByCountLimit());
             vo.setFailedExplainCount(item.getFailedExplainCount());
-            vo.setExplainResults(item.getExplainResults());
+            vo.setExplainResults(filterDmlExplainResults(item.getExplainResults()));
+        } else if (ApprovalAnalysisStateMO.TYPE_AI_ANALYSIS.equals(item.getAnalysisType())) {
+            vo.setAiAnalyzedStatements(item.getAiAnalyzedStatements());
+            vo.setAiFindings(item.getAiFindings());
         }
         return vo;
+    }
+
+    private static List<SqlExplainResultMO> filterDmlExplainResults(List<SqlExplainResultMO> explainResults) {
+        if (explainResults == null) {
+            return null;
+        }
+
+        List<SqlExplainResultMO> dmlResults = new ArrayList<>();
+        for (SqlExplainResultMO result : explainResults) {
+            if (result == null || result.getActions() == null) {
+                continue;
+            }
+
+            boolean hasAffectedRowAction = false;
+            for (BehaviorAction action : result.getActions()) {
+                if (ExplainPlanSpi.AFFECTED_ROW_ACTIONS.contains(action)) {
+                    hasAffectedRowAction = true;
+                    break;
+                }
+            }
+
+            if (hasAffectedRowAction) {
+                dmlResults.add(result);
+            }
+        }
+        return dmlResults;
     }
 
     public static RdpTicketActivityVO convertToExecutionActivityVO(ApprovalExecutionStateMO item) {
