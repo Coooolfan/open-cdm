@@ -1,5 +1,14 @@
 <h1 align="center">CloudDM</h1>
 
+## About this fork
+
+This fork of [ClouGence/open-cdm](https://github.com/ClouGence/open-cdm) adds two features:
+
+- **PostgreSQL metadata storage.** New deployments can store CloudDM's own metadata in PostgreSQL 18+ or MySQL 8.0+. The fork includes PostgreSQL deployment manifests and migrations for upstream features such as OpenAPI, SQL audit export, multi-console deployments, and commercial plugins.
+- **Cross-database queries with DuckDB.** In the SQL editor, open a Workspace to run read-only queries that join data from multiple sources in the same cluster. The cluster needs a Worker with `dm.sidecar.workspace.enabled=true`.
+
+For contributors, this fork removes the mandatory Java formatting script. The editor formatting profile is still available in [codeformat.xml](codeformat.xml).
+
 <p align="center">
   <a href="LICENSE.txt"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
   <a href="https://github.com/ClouGence/open-cdm/stargazers"><img src="https://img.shields.io/github/stars/ClouGence/open-cdm?style=flat" alt="GitHub stars" /></a>
